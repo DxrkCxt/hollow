@@ -200,34 +200,36 @@ traffic:
   # Ignored if -1.0
   maxPacketBytesRate: 2048.0
 
-# Holograms. type: text_display (1.19.4+, else armor stands) | item_display | armor_stand
-# Placeholders work in lines. Metadata layout: https://kennytv.eu/entity-data/
+# Holograms. type: auto | text_display | item_display | armor_stand
+# auto = one block, two presentations: modern (1.19.4+ display) and legacy (stands).
 # holograms:
 #   - id: welcome
-#     type: text_display
+#     type: auto
 #     x: 0.5
-#     y: 402.5
 #     z: 0.5
-#     billboard: center
-#     seeThrough: true
-#     lines:
-#       - "<gradient:blue:white>Hollow"
-#       - "<gray>Online: {online}/{max}"
+#     modern:
+#       type: text_display
+#       y: 402.8
+#       billboard: center
+#       lines:
+#         - "<gradient:blue:white>Hollow"
+#         - "<gray>Online: {online}/{max}"
+#     legacy:
+#       type: armor_stand
+#       y: 401.5
+#       small: true
+#       marker: true
+#       lines:
+#         - "&bHollow"
+#         - "&7Online: {online}"
 #   - id: star
-#     type: item_display
+#     type: auto
 #     x: 0.5
 #     y: 401.2
 #     z: 0.5
+#     modern: item_display
 #     item: nether_star
-#   - id: legacy
-#     type: armor_stand
-#     x: 2.5
-#     y: 401.0
-#     z: 0.5
-#     small: true
-#     marker: true
-#     lines:
-#       - "<yellow>Click the NPC"
+#     legacy: armor_stand
 
 # Fake-player NPCs. Click runs onClick (send_server / open_menu / message / custom / close).
 # Placeholders in names and messages: {player} {online} {max} {ping} {uuid} {version}

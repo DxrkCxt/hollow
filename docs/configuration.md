@@ -101,11 +101,17 @@ NPC / menu actions (`onClick.type`):
 
 ### Holograms
 
-`holograms:` is a list. `type` is `text_display` (1.19.4+, armor-stand fallback),
-`item_display` (floating item, 1.19.4+), or `armor_stand` (all versions from 1.8).
-Lines are MiniMessage and take the same placeholders as menus. Field indices follow
-the current Java entity-data tables (Display 8–22, Text Display 23–27, Item Display
-23–24, Armor Stand flags 15).
+`holograms:` is a list. `type`:
+
+- `auto` — one block, two presentations. 1.19.4+ uses `modern` (default
+  `text_display`, or `item_display` if only `item` is set). Older clients use
+  `legacy` (default `armor_stand`). Shared `x`/`z`/`lines` apply unless a
+  variant overrides them. `modern` / `legacy` may be a type string or a map.
+- `text_display` — 1.19.4+ display; falls back to stands if `legacy` is omitted
+- `item_display` — floating item on 1.19.4+
+- `armor_stand` — stands on every version from 1.8
+
+Lines are MiniMessage and take the same placeholders as menus.
 
 ## `settings.yml` reference
 

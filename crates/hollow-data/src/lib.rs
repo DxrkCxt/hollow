@@ -17,7 +17,7 @@ pub mod transport_type;
 
 pub use action::ClickAction;
 pub use boss_bar::{BossBar, BossBarColor, BossBarDivision};
-pub use hologram::{Billboard, Hologram, HologramKind};
+pub use hologram::{Billboard, Hologram, HologramKind, HologramOverlay};
 pub use info_forwarding::{ForwardingType, InfoForwarding};
 pub use menu::{Menu, MenuItem};
 pub use namespaced_key::NamespacedKey;

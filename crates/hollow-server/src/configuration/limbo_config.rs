@@ -15,7 +15,7 @@ use std::path::Path;
 use hollow_data::TransportType;
 use hollow_data::{
     Billboard, BossBar, BossBarColor, BossBarDivision, ClickAction, ForwardingType, Hologram,
-    HologramKind, InfoForwarding, Menu, MenuItem, Npc, PingData, Title,
+    HologramKind, HologramOverlay, InfoForwarding, Menu, MenuItem, Npc, PingData, Title,
 };
 use hollow_text::Component;
 use hollow_world::DimensionType;
@@ -1127,29 +1127,21 @@ fn parse_holograms(conf: &serde_norway::Value) -> Vec<Hologram> {
         if id.is_empty() {
             continue;
         }
-        let kind = HologramKind::parse(&get_string(node, &["type"], "text_display"));
+        let kind = HologramKind::parse(&get_string(node, &["type"], "auto"));
+        let modern = parse_hologram_overlay(nav(node, &["modern"]));
+        let legacy = parse_hologram_overlay(nav(node, &["legacy"]));
+        let lines = parse_hologram_lines(node);
         let entity_id = {
             let n = get_i32(node, &["entityId"], 0);
             if n > 0 {
                 n
             } else {
                 let e = next_id;
-                let lines = hologram_line_count(node);
-                next_id += lines.max(1);
+                let span = hologram_id_span(node, &lines, modern.as_ref(), legacy.as_ref());
+                next_id += span;
                 e
             }
         };
-        let lines = nav(node, &["lines"])
-            .and_then(|v| v.as_sequence())
-            .map(|seq| {
-                seq.iter()
-                    .filter_map(|x| x.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_else(|| {
-                let t = get_string(node, &["text"], "");
-                if t.is_empty() { Vec::new() } else { vec![t] }
-            });
         let on_click = nav(node, &["onClick"])
             .map(parse_action)
             .unwrap_or(ClickAction::None);
@@ -1168,21 +1160,107 @@ fn parse_holograms(conf: &serde_norway::Value) -> Vec<Hologram> {
             see_through: get_bool(node, &["seeThrough"], true),
             shadow: get_bool(node, &["shadow"], false),
             line_width: get_i32(node, &["lineWidth"], 200),
-            item: get_string(node, &["item"], "nether_star"),
+            item: get_string(node, &["item"], ""),
             small: get_bool(node, &["small"], true),
             marker: get_bool(node, &["marker"], true),
             on_click,
+            modern,
+            legacy,
         });
     }
     out
 }
 
-fn hologram_line_count(node: &serde_norway::Value) -> i32 {
+fn parse_hologram_lines(node: &serde_norway::Value) -> Vec<String> {
     nav(node, &["lines"])
         .and_then(|v| v.as_sequence())
-        .map(|s| s.len() as i32)
-        .unwrap_or(1)
-        .max(1)
+        .map(|seq| {
+            seq.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_else(|| {
+            let t = get_string(node, &["text"], "");
+            if t.is_empty() { Vec::new() } else { vec![t] }
+        })
+}
+
+fn parse_hologram_overlay(node: Option<&serde_norway::Value>) -> Option<HologramOverlay> {
+    let node = node?;
+    if node.is_null() {
+        return None;
+    }
+    if let Some(s) = node.as_str() {
+        return Some(HologramOverlay {
+            kind: Some(HologramKind::parse(s)),
+            ..HologramOverlay::default()
+        });
+    }
+    if !node.is_mapping() {
+        return None;
+    }
+    let lines = nav(node, &["lines"])
+        .and_then(|v| v.as_sequence())
+        .map(|seq| {
+            seq.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect::<Vec<_>>()
+        })
+        .or_else(|| {
+            let t = get_string(node, &["text"], "");
+            if t.is_empty() { None } else { Some(vec![t]) }
+        });
+    let kind_raw = get_string(node, &["type"], "");
+    Some(HologramOverlay {
+        kind: if kind_raw.is_empty() {
+            None
+        } else {
+            Some(HologramKind::parse(&kind_raw))
+        },
+        x: nav(node, &["x"]).and_then(|v| v.as_f64()),
+        y: nav(node, &["y"]).and_then(|v| v.as_f64()),
+        z: nav(node, &["z"]).and_then(|v| v.as_f64()),
+        yaw: nav(node, &["yaw"])
+            .and_then(|v| v.as_f64())
+            .map(|f| f as f32),
+        pitch: nav(node, &["pitch"])
+            .and_then(|v| v.as_f64())
+            .map(|f| f as f32),
+        lines,
+        billboard: nav(node, &["billboard"])
+            .and_then(|v| v.as_str())
+            .map(Billboard::parse),
+        background: nav(node, &["background"]).map(|_| parse_color_int(node, 0x4000_0000)),
+        see_through: nav(node, &["seeThrough"]).and_then(|v| v.as_bool()),
+        shadow: nav(node, &["shadow"]).and_then(|v| v.as_bool()),
+        line_width: nav(node, &["lineWidth"])
+            .and_then(|v| v.as_i64())
+            .map(|n| n as i32),
+        item: {
+            let s = get_string(node, &["item"], "");
+            if s.is_empty() { None } else { Some(s) }
+        },
+        small: nav(node, &["small"]).and_then(|v| v.as_bool()),
+        marker: nav(node, &["marker"]).and_then(|v| v.as_bool()),
+    })
+}
+
+fn hologram_id_span(
+    _node: &serde_norway::Value,
+    lines: &[String],
+    modern: Option<&HologramOverlay>,
+    legacy: Option<&HologramOverlay>,
+) -> i32 {
+    let base = lines.len().max(1) as i32;
+    let modern_n = modern
+        .and_then(|o| o.lines.as_ref())
+        .map(|l| l.len().max(1) as i32)
+        .unwrap_or(base);
+    let legacy_n = legacy
+        .and_then(|o| o.lines.as_ref())
+        .map(|l| l.len().max(1) as i32)
+        .unwrap_or(base);
+    modern_n.max(legacy_n).max(base)
 }
 
 fn parse_color_int(node: &serde_norway::Value, default: i32) -> i32 {
@@ -1286,6 +1364,39 @@ holograms:
         assert_eq!(holos[0].kind, HologramKind::TextDisplay);
         assert_eq!(holos[0].lines.len(), 2);
         assert_eq!(holos[0].entity_id, 2001);
+    }
+
+    #[test]
+    fn parse_auto_dual_hologram() {
+        let yaml = r#"
+holograms:
+  - id: welcome
+    type: auto
+    x: 0.5
+    z: 0.5
+    modern:
+      type: text_display
+      y: 403
+      lines:
+        - "<gradient:blue:white>Hollow"
+    legacy:
+      type: armor_stand
+      y: 401
+      lines:
+        - "&bHollow"
+        - "&7old"
+"#;
+        let c: serde_norway::Value = serde_norway::from_str(yaml).unwrap();
+        let holos = parse_holograms(&c);
+        assert_eq!(holos.len(), 1);
+        assert_eq!(holos[0].kind, HologramKind::Auto);
+        assert_eq!(holos[0].entity_span(), 2);
+        let modern = holos[0].resolve(true);
+        assert_eq!(modern.kind, HologramKind::TextDisplay);
+        assert!((modern.y - 403.0).abs() < 1e-9);
+        let legacy = holos[0].resolve(false);
+        assert_eq!(legacy.kind, HologramKind::ArmorStand);
+        assert_eq!(legacy.lines.len(), 2);
     }
 
     #[test]

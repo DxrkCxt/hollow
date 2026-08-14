@@ -25,11 +25,13 @@ pub fn spawn_all(conn: &ClientConnection, ph: &Placeholders) {
 }
 
 pub fn handle_click(conn: &ClientConnection, entity_id: i32, ph: &Placeholders) {
+    let modern = conn.version().more_or_equal(Version::V1_19_4);
     for holo in &conn.server.config.holograms {
         if holo.on_click.is_none() {
             continue;
         }
-        let span = holo.line_texts().len().max(1) as i32;
+        let resolved = holo.resolve(modern);
+        let span = resolved.entity_span();
         if entity_id >= holo.entity_id && entity_id < holo.entity_id + span {
             crate::actions::execute(conn, &holo.on_click, ph);
             return;
@@ -39,16 +41,17 @@ pub fn handle_click(conn: &ClientConnection, entity_id: i32, ph: &Placeholders) 
 
 fn spawn_one(conn: &ClientConnection, holo: &Hologram, ph: &Placeholders) {
     let version = conn.version();
-    let use_display =
-        version.more_or_equal(Version::V1_19_4) && holo.kind != HologramKind::ArmorStand;
-
-    if use_display {
-        match holo.kind {
-            HologramKind::ItemDisplay => spawn_item_display(conn, holo, ph),
-            _ => spawn_text_display(conn, holo, ph),
+    let holo = holo.resolve(version.more_or_equal(Version::V1_19_4));
+    match holo.kind {
+        HologramKind::ItemDisplay if version.more_or_equal(Version::V1_19_4) => {
+            spawn_item_display(conn, &holo, ph);
         }
-    } else {
-        spawn_stands(conn, holo, ph);
+        HologramKind::TextDisplay | HologramKind::Auto
+            if version.more_or_equal(Version::V1_19_4) =>
+        {
+            spawn_text_display(conn, &holo, ph);
+        }
+        _ => spawn_stands(conn, &holo, ph),
     }
 }
 
