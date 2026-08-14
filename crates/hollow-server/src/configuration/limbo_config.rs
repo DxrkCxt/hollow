@@ -14,8 +14,8 @@ use std::path::Path;
 
 use hollow_data::TransportType;
 use hollow_data::{
-    BossBar, BossBarColor, BossBarDivision, ClickAction, ForwardingType, InfoForwarding, Menu,
-    MenuItem, Npc, PingData, Title,
+    Billboard, BossBar, BossBarColor, BossBarDivision, ClickAction, ForwardingType, Hologram,
+    HologramKind, InfoForwarding, Menu, MenuItem, Npc, PingData, Title,
 };
 use hollow_text::Component;
 use hollow_world::DimensionType;
@@ -89,6 +89,7 @@ pub struct LimboConfig {
     pub favicon_png: Option<Vec<u8>>,
     pub entity_id: i32,
     pub npcs: Vec<Npc>,
+    pub holograms: Vec<Hologram>,
     pub menus: HashMap<String, Menu>,
 }
 
@@ -932,6 +933,7 @@ fn parse_config(conf: &serde_norway::Value, root: &Path) -> Result<LimboConfig, 
     let favicon_png = load_favicon(conf, root);
     let entity_id = get_i32(conf, &["player", "entityId"], 1).max(1);
     let npcs = parse_npcs(conf);
+    let holograms = parse_holograms(conf);
     let menus = parse_menus(conf);
 
     Ok(LimboConfig {
@@ -990,6 +992,7 @@ fn parse_config(conf: &serde_norway::Value, root: &Path) -> Result<LimboConfig, 
         favicon_png,
         entity_id,
         npcs,
+        holograms,
         menus,
     })
 }
@@ -1113,6 +1116,88 @@ fn parse_npcs(conf: &serde_norway::Value) -> Vec<Npc> {
     out
 }
 
+fn parse_holograms(conf: &serde_norway::Value) -> Vec<Hologram> {
+    let Some(seq) = nav(conf, &["holograms"]).and_then(|v| v.as_sequence()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut next_id = 2001;
+    for node in seq {
+        let id = get_string(node, &["id"], "");
+        if id.is_empty() {
+            continue;
+        }
+        let kind = HologramKind::parse(&get_string(node, &["type"], "text_display"));
+        let entity_id = {
+            let n = get_i32(node, &["entityId"], 0);
+            if n > 0 {
+                n
+            } else {
+                let e = next_id;
+                let lines = hologram_line_count(node);
+                next_id += lines.max(1);
+                e
+            }
+        };
+        let lines = nav(node, &["lines"])
+            .and_then(|v| v.as_sequence())
+            .map(|seq| {
+                seq.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_else(|| {
+                let t = get_string(node, &["text"], "");
+                if t.is_empty() { Vec::new() } else { vec![t] }
+            });
+        let on_click = nav(node, &["onClick"])
+            .map(parse_action)
+            .unwrap_or(ClickAction::None);
+        out.push(Hologram {
+            id,
+            kind,
+            entity_id,
+            x: get_f64(node, &["x"], 0.5),
+            y: get_f64(node, &["y"], 402.0),
+            z: get_f64(node, &["z"], 0.5),
+            yaw: get_f32(node, &["yaw"], 0.0),
+            pitch: get_f32(node, &["pitch"], 0.0),
+            lines,
+            billboard: Billboard::parse(&get_string(node, &["billboard"], "center")),
+            background: parse_color_int(node, 0x4000_0000),
+            see_through: get_bool(node, &["seeThrough"], true),
+            shadow: get_bool(node, &["shadow"], false),
+            line_width: get_i32(node, &["lineWidth"], 200),
+            item: get_string(node, &["item"], "nether_star"),
+            small: get_bool(node, &["small"], true),
+            marker: get_bool(node, &["marker"], true),
+            on_click,
+        });
+    }
+    out
+}
+
+fn hologram_line_count(node: &serde_norway::Value) -> i32 {
+    nav(node, &["lines"])
+        .and_then(|v| v.as_sequence())
+        .map(|s| s.len() as i32)
+        .unwrap_or(1)
+        .max(1)
+}
+
+fn parse_color_int(node: &serde_norway::Value, default: i32) -> i32 {
+    if let Some(n) = nav(node, &["background"]).and_then(|v| v.as_i64()) {
+        return n as i32;
+    }
+    if let Some(s) = nav(node, &["background"]).and_then(|v| v.as_str()) {
+        let t = s.trim().trim_start_matches('#');
+        if let Ok(v) = i64::from_str_radix(t, 16) {
+            return v as i32;
+        }
+    }
+    default
+}
+
 fn nonempty_opt(s: String) -> Option<String> {
     if s.is_empty() { None } else { Some(s) }
 }
@@ -1182,6 +1267,25 @@ mod action_tests {
             ClickAction::SendServer { server } => assert_eq!(server, "lobby"),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn parse_text_hologram() {
+        let yaml = r#"
+holograms:
+  - id: welcome
+    type: text_display
+    y: 402
+    lines:
+      - "<white>Hello"
+      - "{online} online"
+"#;
+        let c: serde_norway::Value = serde_norway::from_str(yaml).unwrap();
+        let holos = parse_holograms(&c);
+        assert_eq!(holos.len(), 1);
+        assert_eq!(holos[0].kind, HologramKind::TextDisplay);
+        assert_eq!(holos[0].lines.len(), 2);
+        assert_eq!(holos[0].entity_id, 2001);
     }
 
     #[test]

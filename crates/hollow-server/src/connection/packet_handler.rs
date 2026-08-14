@@ -70,7 +70,9 @@ pub fn handle(conn: &ClientConnection, inbound: Inbound) {
         Inbound::KeepAlive { id } => handle_keep_alive(conn, id),
         Inbound::PluginMessage { .. } => {}
         Inbound::InteractEntity { entity_id, .. } => {
-            crate::interact::npc::handle_click(conn, entity_id, &conn.placeholders());
+            let ph = conn.placeholders();
+            crate::interact::npc::handle_click(conn, entity_id, &ph);
+            crate::interact::hologram::handle_click(conn, entity_id, &ph);
         }
         Inbound::ClickWindow { window_id, slot } => {
             crate::interact::menu::handle_click(conn, window_id, slot, &conn.placeholders());

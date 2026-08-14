@@ -265,6 +265,7 @@ impl ClientConnection {
         self.write_packet(&s.packet_player_abilities);
         self.send_self_tab();
         crate::interact::npc::spawn_all(self, &self.placeholders());
+        crate::interact::hologram::spawn_all(self, &self.placeholders());
         self.teleport_to_spawn();
         self.send_world_time();
         self.send_action_bar();

@@ -99,6 +99,14 @@ NPC / menu actions (`onClick.type`):
 | `close` | — | Close the open menu |
 | `custom` | `name`, optional `channel`, `data` | Plugin message (default channel `hollow:action`) |
 
+### Holograms
+
+`holograms:` is a list. `type` is `text_display` (1.19.4+, armor-stand fallback),
+`item_display` (floating item, 1.19.4+), or `armor_stand` (all versions from 1.8).
+Lines are MiniMessage and take the same placeholders as menus. Field indices follow
+the current Java entity-data tables (Display 8–22, Text Display 23–27, Item Display
+23–24, Armor Stand flags 15).
+
 ## `settings.yml` reference
 
 The template is commented in place. Highlights:

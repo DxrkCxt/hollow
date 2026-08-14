@@ -12,6 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Configurable spawn, view distance, fly, hardcore, world time, keep-alive interval, compression, favicon, action bar.
 - Void-fall teleport back to spawn.
 - Clickable NPCs and chest menus with `{player}` `{online}` `{max}` `{ping}` `{uuid}` `{version}` placeholders.
+- World holograms: `text_display`, `item_display`, and armor-stand fallbacks.
 - Actions: `send_server`, `open_menu`, `message`, `close`, `custom` (`hollow:action` plugin message).
 
 ### Changed

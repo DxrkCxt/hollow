@@ -200,6 +200,35 @@ traffic:
   # Ignored if -1.0
   maxPacketBytesRate: 2048.0
 
+# Holograms. type: text_display (1.19.4+, else armor stands) | item_display | armor_stand
+# Placeholders work in lines. Metadata layout: https://kennytv.eu/entity-data/
+# holograms:
+#   - id: welcome
+#     type: text_display
+#     x: 0.5
+#     y: 402.5
+#     z: 0.5
+#     billboard: center
+#     seeThrough: true
+#     lines:
+#       - "<gradient:blue:white>Hollow"
+#       - "<gray>Online: {online}/{max}"
+#   - id: star
+#     type: item_display
+#     x: 0.5
+#     y: 401.2
+#     z: 0.5
+#     item: nether_star
+#   - id: legacy
+#     type: armor_stand
+#     x: 2.5
+#     y: 401.0
+#     z: 0.5
+#     small: true
+#     marker: true
+#     lines:
+#       - "<yellow>Click the NPC"
+
 # Fake-player NPCs. Click runs onClick (send_server / open_menu / message / custom / close).
 # Placeholders in names and messages: {player} {online} {max} {ping} {uuid} {version}
 # npcs:

@@ -5,6 +5,7 @@
 
 pub mod action;
 pub mod boss_bar;
+pub mod hologram;
 pub mod info_forwarding;
 pub mod menu;
 pub mod namespaced_key;
@@ -16,6 +17,7 @@ pub mod transport_type;
 
 pub use action::ClickAction;
 pub use boss_bar::{BossBar, BossBarColor, BossBarDivision};
+pub use hologram::{Billboard, Hologram, HologramKind};
 pub use info_forwarding::{ForwardingType, InfoForwarding};
 pub use menu::{Menu, MenuItem};
 pub use namespaced_key::NamespacedKey;
