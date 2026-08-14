@@ -1,0 +1,28 @@
+name: Feature request
+description: Propose an improvement or a new capability
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do that Hollow does not support today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: How should Hollow behave? Keep it concrete (packets, config keys, CLI).
+    validations:
+      required: true
+
+  - type: textarea
+    id: versions
+    attributes:
+      label: Affected Minecraft versions
+      description: All versions, or a range (e.g. 1.20.5+ only)?
+      placeholder: 1.20.5 → 26.1
+    validations:
+      required: true

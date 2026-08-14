@@ -1,0 +1,92 @@
+{
+  "_comment": "Hollow — Pterodactyl egg. Import via Admin → Nests → Import Egg.",
+  "meta": {
+    "version": "PTDL_v2",
+    "update_url": null
+  },
+  "exported_at": "2026-08-14T00:00:00+00:00",
+  "name": "Hollow",
+  "author": "DxrkCxt",
+  "description": "Lightweight Minecraft limbo server written in Rust. Native protocol support from 1.7.2 through 26.1. Configure with HOLLOW_* variables; no Java required.",
+  "features": null,
+  "docker_images": {
+    "ghcr.io/pterodactyl/yolks:debian": "ghcr.io/pterodactyl/yolks:debian"
+  },
+  "file_denylist": [],
+  "startup": "./hollow --bind 0.0.0.0:{{SERVER_PORT}}",
+  "config": {
+    "files": "{}",
+    "startup": "{\r\n    \"done\": \"Server started on\"\r\n}",
+    "logs": "{}",
+    "stop": "^C"
+  },
+  "scripts": {
+    "installation": {
+      "script": "#!/bin/bash\nset -euo pipefail\n\napt-get update -y\napt-get install -y curl jq ca-certificates\n\nUNAME_M=\"$(uname -m)\"\ncase \"$UNAME_M\" in\n  x86_64)  ASSET_SUFFIX='linux-x64' ;;\n  *)\n    echo \"ERROR: unsupported architecture: $UNAME_M\" >&2\n    exit 1\n    ;;\nesac\n\nGITHUB_PACKAGE=\"${GITHUB_PACKAGE:-DxrkCxt/hollow}\"\nPATTERN=\"hollow-.*-${ASSET_SUFFIX}$\"\n\nselect_asset_url() {\n  jq -r --arg pat \"$PATTERN\" '\n    .assets[].browser_download_url\n    | select(test($pat))\n  ' | head -n1\n}\n\necho \"Fetching GitHub releases for $GITHUB_PACKAGE ...\"\nALL_JSON=\"$(curl -fsSL \"https://api.github.com/repos/${GITHUB_PACKAGE}/releases\")\"\nLATEST_JSON=\"$(printf '%s\\n' \"$ALL_JSON\" | jq 'map(select(.prerelease==false)) | sort_by(.published_at) | reverse | .[0]')\"\n\nif [ -n \"${DOWNLOAD_URL:-}\" ]; then\n  echo \"Using provided DOWNLOAD_URL\"\nelif [ -n \"${VERSION:-}\" ] && [ \"$VERSION\" != \"latest\" ]; then\n  echo \"Looking for tag '$VERSION' ...\"\n  MATCH=\"$(printf '%s\\n' \"$ALL_JSON\" | jq -c --arg v \"$VERSION\" '.[] | select(.tag_name==$v)')\"\n  if [ -n \"$MATCH\" ]; then\n    DOWNLOAD_URL=\"$(printf '%s\\n' \"$MATCH\" | select_asset_url)\"\n  else\n    echo \"Warning: tag '$VERSION' not found, falling back to latest stable.\"\n    DOWNLOAD_URL=\"$(printf '%s\\n' \"$LATEST_JSON\" | select_asset_url)\"\n  fi\nelse\n  echo \"Selecting latest stable release ...\"\n  DOWNLOAD_URL=\"$(printf '%s\\n' \"$LATEST_JSON\" | select_asset_url)\"\nfi\n\nif [ -z \"${DOWNLOAD_URL:-}\" ] || [ \"$DOWNLOAD_URL\" = \"null\" ]; then\n  echo \"ERROR: no release asset matching $PATTERN\" >&2\n  exit 1\nfi\n\nmkdir -p /mnt/server\ncd /mnt/server\n\necho \"Downloading $DOWNLOAD_URL ...\"\ncurl -fSL -o hollow \"$DOWNLOAD_URL\"\nchmod +x hollow\n\necho \"-----------------------------------------\"\necho \"Installed Hollow -> /mnt/server/hollow\"\necho \"-----------------------------------------\"\n",
+      "container": "ghcr.io/pterodactyl/installers:debian",
+      "entrypoint": "bash"
+    }
+  },
+  "variables": [
+    {
+      "name": "Version",
+      "description": "Git tag to install (e.g. v1.0.0). `latest` picks the newest stable release.",
+      "env_variable": "VERSION",
+      "default_value": "latest",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string|max:32",
+      "field_type": "text"
+    },
+    {
+      "name": "Max players",
+      "description": "HOLLOW_MAX_PLAYERS. 0 = unlimited.",
+      "env_variable": "HOLLOW_MAX_PLAYERS",
+      "default_value": "0",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string|max:8",
+      "field_type": "text"
+    },
+    {
+      "name": "MOTD",
+      "description": "Server-list description. MiniMessage is supported.",
+      "env_variable": "HOLLOW_MOTD",
+      "default_value": "<gradient:blue:white>Hollow",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string|max:256",
+      "field_type": "text"
+    },
+    {
+      "name": "Forwarding",
+      "description": "NONE, LEGACY, MODERN (Velocity), or BUNGEE_GUARD.",
+      "env_variable": "HOLLOW_FORWARDING",
+      "default_value": "NONE",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string|in:NONE,LEGACY,MODERN,BUNGEE_GUARD",
+      "field_type": "text"
+    },
+    {
+      "name": "Forwarding secret",
+      "description": "Velocity modern-forwarding secret. Ignored unless Forwarding is MODERN. Prefer a file path prefixed with @.",
+      "env_variable": "HOLLOW_FORWARDING_SECRET",
+      "default_value": "",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "nullable|string|max:256",
+      "field_type": "text"
+    },
+    {
+      "name": "Debug level",
+      "description": "0 errors, 1 warnings, 2 info, 3 debug.",
+      "env_variable": "HOLLOW_DEBUG_LEVEL",
+      "default_value": "2",
+      "user_viewable": true,
+      "user_editable": true,
+      "rules": "required|string|in:0,1,2,3",
+      "field_type": "text"
+    }
+  ]
+}

@@ -38,7 +38,8 @@ services:
       # Range publish: supports `--scale hollow=N` (each replica gets a distinct host
       # port in 25565-25584). For a single fixed instance use "25565:25565" instead.
       - "25565-25584:25565"
-    # Persist / hand-edit the generated settings.yml (written to /data on first run).
+    # Persist / hand-edit the generated settings.yml (written to /data on first run;
+# the template lives in crates/hollow-server/resources/settings.yml).
     # NOTE: a named volume is shared across scaled replicas — fine, since they share
     # config. Give individually-configured instances their own service + volume.
     volumes:

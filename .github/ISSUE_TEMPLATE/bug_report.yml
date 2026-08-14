@@ -1,0 +1,54 @@
+name: Bug report
+description: Something is not working the way it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Please fill in every section
+        you can — the more we know, the faster we can reproduce and fix it.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What did you expect, and what did you get instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: Minimal steps, a settings.yml snippet, or the exact CLI/env you used.
+      placeholder: |
+        1. hollow --bind 0.0.0.0:25565 --forwarding MODERN
+        2. Join from client 1.21.4 through Velocity
+        3. …
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Hollow version
+      description: Output of `hollow --version`, or the image/tag you ran.
+      placeholder: hollow 1.0.0
+    validations:
+      required: true
+
+  - type: input
+    id: client
+    attributes:
+      label: Minecraft client / proxy
+      description: Client version(s) and, if any, the proxy (Velocity / BungeeCord) and forwarding type.
+      placeholder: 1.21.4 via Velocity (modern)
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant server output. Redact secrets.
+      render: text

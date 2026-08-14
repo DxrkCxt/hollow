@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Configuration / usage question
+    url: https://github.com/DxrkCxt/hollow/blob/main/docs/configuration.md
+    about: Check the configuration reference before opening a question.

@@ -1,0 +1,10 @@
+[check]
+command = "clippy"
+allTargets = true
+
+[cargo]
+features = "all"
+allTargets = true
+
+[rustfmt]
+extraArgs = []

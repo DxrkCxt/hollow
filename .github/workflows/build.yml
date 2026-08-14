@@ -7,8 +7,35 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
 jobs:
-  build:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lint
+      - name: rustfmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: cargo-deny
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --all-features
+
+  test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
@@ -32,15 +59,15 @@ jobs:
             bin: hollow
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
           targets: ${{ matrix.target }}
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Clippy (deny warnings)
-        run: cargo clippy --workspace --all-targets --target ${{ matrix.target }} -- -D warnings
       - name: Test
-        run: cargo test --workspace --target ${{ matrix.target }}
+        run: cargo test --workspace --all-targets --target ${{ matrix.target }}
+      - name: Doctests
+        run: cargo test --workspace --doc --target ${{ matrix.target }}
       - name: Build release binary
         run: cargo build --release --bin hollow --target ${{ matrix.target }}
       - uses: actions/upload-artifact@v4

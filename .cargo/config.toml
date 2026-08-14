@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+[alias]
+lint = "clippy --workspace --all-targets -- -D warnings"
+xtest = "test --workspace --all-targets --all-features"
+
+[term]
+color = "auto"

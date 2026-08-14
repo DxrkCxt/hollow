@@ -3,3 +3,6 @@
 
 # Binary assets must never be line-ending converted.
 *.nbt binary
+*.png binary
+*.jpg binary
+*.webp binary

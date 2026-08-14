@@ -5,7 +5,7 @@
 # Builder: compile the `hollow` binary (release) against the workspace.
 # BuildKit cache mounts keep the cargo registry and target/ warm across builds.
 # ---------------------------------------------------------------------------
-FROM rust:slim-bookworm AS builder
+FROM rust:1.96-slim-bookworm AS builder
 
 WORKDIR /build
 COPY . .

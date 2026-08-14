@@ -1,10 +1,27 @@
-# Build artifacts and VCS — never needed inside the build context.
-target/
-**/target/
-.git/
-.github/
+# Keep the Docker build context to what cargo actually needs.
+.git
+.github
+.idea
+.vscode
+docs
+pterodactyl
+target
+**/target
+
 *.md
+!crates/**/README.md
+
 compose.yml
-Dockerfile
-.dockerignore
+LICENSE
+CHANGELOG.md
+CONTRIBUTING.md
+SECURITY.md
+Justfile
+.editorconfig
+.gitattributes
 .gitignore
+.rustfmt.toml
+deny.toml
+clippy.toml
+rustfmt.toml
+rust-analyzer.toml
