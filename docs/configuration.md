@@ -80,6 +80,24 @@ via `--set`.
 | `HOLLOW_TRAFFIC_INTERVAL` | `traffic.interval` | Seconds |
 | `HOLLOW_MAX_PACKET_RATE` | `traffic.maxPacketRate` | |
 | `HOLLOW_MAX_PACKET_BYTES_RATE` | `traffic.maxPacketBytesRate` | |
+| `HOLLOW_SPAWN_X` / `Y` / `Z` | `spawn.*` | |
+| `HOLLOW_VIEW_DISTANCE` | `world.viewDistance` | minimum 2 |
+| `HOLLOW_KEEP_ALIVE_INTERVAL` | `keepAliveInterval` | seconds |
+| `HOLLOW_COMPRESSION_THRESHOLD` | `compression.threshold` | `-1` disables |
+| `HOLLOW_ACTION_BAR` | `actionBar.text` | MiniMessage + placeholders |
+
+Placeholders in NPC names, menu text, action bar, and action fields:
+`{player}` `{username}` `{nick}` `{uuid}` `{online}` `{max}` `{ping}` `{version}` `{address}`.
+
+NPC / menu actions (`onClick.type`):
+
+| Type | Extra keys | Effect |
+|------|------------|--------|
+| `send_server` | `server` | BungeeCord `Connect` (also `bungeecord:main` on 1.13+) |
+| `open_menu` | `menu` | Open a chest menu from `menus:` |
+| `message` | `text` | Chat message |
+| `close` | — | Close the open menu |
+| `custom` | `name`, optional `channel`, `data` | Plugin message (default channel `hollow:action`) |
 
 ## `settings.yml` reference
 

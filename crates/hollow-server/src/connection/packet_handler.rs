@@ -15,6 +15,32 @@ use hollow_protocol::uuid_util;
 
 use super::client_connection::{ClientConnection, red_text};
 
+fn encode_base64(data: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    let mut i = 0;
+    while i < data.len() {
+        let b0 = data[i];
+        let b1 = if i + 1 < data.len() { data[i + 1] } else { 0 };
+        let b2 = if i + 2 < data.len() { data[i + 2] } else { 0 };
+        let n = ((b0 as u32) << 16) | ((b1 as u32) << 8) | b2 as u32;
+        out.push(T[((n >> 18) & 63) as usize] as char);
+        out.push(T[((n >> 12) & 63) as usize] as char);
+        if i + 1 < data.len() {
+            out.push(T[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if i + 2 < data.len() {
+            out.push(T[(n & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        i += 3;
+    }
+    out
+}
+
 fn random_positive_int() -> i32 {
     (Uuid::new_v4().as_u128() as i32) & i32::MAX
 }
@@ -41,8 +67,47 @@ pub fn handle(conn: &ClientConnection, inbound: Inbound) {
         Inbound::LoginAcknowledged => conn.on_login_acknowledged_received(),
         Inbound::FinishConfiguration => conn.spawn_player(),
         Inbound::KnownPacks => conn.on_known_packs_received(),
-        Inbound::KeepAlive { .. } => {}
+        Inbound::KeepAlive { id } => handle_keep_alive(conn, id),
         Inbound::PluginMessage { .. } => {}
+        Inbound::InteractEntity { entity_id, .. } => {
+            crate::interact::npc::handle_click(conn, entity_id, &conn.placeholders());
+        }
+        Inbound::ClickWindow { window_id, slot } => {
+            crate::interact::menu::handle_click(conn, window_id, slot, &conn.placeholders());
+        }
+        Inbound::CloseWindow { window_id } => {
+            crate::interact::menu::handle_close(conn, window_id);
+        }
+        Inbound::PlayerMove { y } => handle_move(conn, y),
+    }
+}
+
+fn handle_keep_alive(conn: &ClientConnection, id: i64) {
+    use std::sync::atomic::Ordering;
+    if id == conn.shared.last_keep_alive_id.load(Ordering::Relaxed) {
+        let sent = conn.shared.last_keep_alive_sent_ms.load(Ordering::Relaxed);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let ping = (now - sent).clamp(0, 60_000) as i32;
+        conn.shared.ping_ms.store(ping, Ordering::Relaxed);
+    }
+}
+
+fn handle_move(conn: &ClientConnection, y: f64) {
+    let c = &conn.server.config;
+    if c.void_teleport && y < c.min_y {
+        conn.teleport_to_spawn();
+        let raw = hollow_text::minimessage::serialize(&c.void_message);
+        if !raw.is_empty() {
+            let msg = hollow_text::parse(&conn.placeholders().apply(&raw));
+            crate::actions::send_chat(
+                conn,
+                msg,
+                crate::packets::play::chat_message::PositionLegacy::Chat,
+            );
+        }
     }
 }
 
@@ -76,8 +141,11 @@ fn handle_handshake(
                 let split: Vec<&str> = host.split('\0').collect();
                 if split.len() == 3 || split.len() == 4 {
                     conn.set_address(split[1].to_string());
-                    conn.shared.game_profile.lock().unwrap().uuid =
-                        uuid_util::from_string(split[2]);
+                    let mut profile = conn.shared.game_profile.lock().unwrap();
+                    profile.uuid = uuid_util::from_string(split[2]);
+                    if split.len() == 4 {
+                        profile.properties = forwarding::properties_from_bungee_json(split[3]);
+                    }
                 } else {
                     conn.disconnect(red_text(
                         "You've enabled player info forwarding. You need to connect with proxy",
@@ -87,7 +155,11 @@ fn handle_handshake(
                 match forwarding::check_bungee_guard_handshake(&host, &config.info_forwarding) {
                     Some((addr, uuid)) => {
                         conn.set_address(addr);
-                        conn.shared.game_profile.lock().unwrap().uuid = Some(uuid);
+                        let mut profile = conn.shared.game_profile.lock().unwrap();
+                        profile.uuid = Some(uuid);
+                        if let Some(json) = host.split('\0').nth(3) {
+                            profile.properties = forwarding::properties_from_bungee_json(json);
+                        }
                     }
                     None => {
                         conn.disconnect(red_text("Invalid BungeeGuard token or handshake format"));
@@ -118,6 +190,12 @@ fn handle_status_request(conn: &ClientConnection) {
         online_players: conn.server.connections.count() as i32,
         description: config.ping_data.description.clone(),
         sample: Vec::new(),
+        favicon: conn
+            .server
+            .config
+            .favicon_png
+            .as_ref()
+            .map(|png| format!("data:image/png;base64,{}", encode_base64(png))),
     };
     conn.send_packet(&response);
 }
@@ -179,15 +257,35 @@ fn handle_login_plugin_response(
         return;
     }
 
-    let result = (|| -> hollow_protocol::DecodeResult<(i32, String, Uuid, String)> {
+    let result = (|| -> hollow_protocol::DecodeResult<(
+        i32,
+        String,
+        Uuid,
+        String,
+        Vec<hollow_data::ProfileProperty>,
+    )> {
         let version = msg.read_var_int()?;
         let address = msg.read_string()?;
         let uuid = msg.read_uuid()?;
         let username = msg.read_string()?;
-        Ok((version, address, uuid, username))
+        let mut properties = Vec::new();
+        if msg.readable_bytes() > 0 {
+            let n = msg.read_var_int().unwrap_or(0);
+            for _ in 0..n.max(0) {
+                let name = msg.read_string()?;
+                let value = msg.read_string()?;
+                let signature = if msg.read_bool()? {
+                    Some(msg.read_string()?)
+                } else {
+                    None
+                };
+                properties.push(hollow_data::ProfileProperty::new(name, value, signature));
+            }
+        }
+        Ok((version, address, uuid, username, properties))
     })();
 
-    let (fwd_version, address, uuid, username) = match result {
+    let (fwd_version, address, uuid, username, properties) = match result {
         Ok(v) => v,
         Err(_) => {
             conn.disconnect(red_text("Can't verify forwarded player info"));
@@ -208,6 +306,7 @@ fn handle_login_plugin_response(
         let mut profile = conn.shared.game_profile.lock().unwrap();
         profile.uuid = Some(uuid);
         profile.username = Some(username);
+        profile.properties = properties;
     }
     conn.fire_login_success();
 }

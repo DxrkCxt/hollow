@@ -5,6 +5,7 @@
 //! the NBT/UUID/JSON helpers the wire layer needs.
 
 pub mod byte_message;
+pub mod compression;
 pub mod json;
 pub mod metadata_writer;
 pub mod nbt;

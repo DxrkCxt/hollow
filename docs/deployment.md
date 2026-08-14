@@ -16,6 +16,8 @@ Tagged GitHub Releases attach four artifacts plus `SHA256SUMS.txt`:
 | `hollow-vX.Y.Z-windows-x64.exe` | Windows x64 (MSVC) |
 | `hollow-vX.Y.Z-linux-x64` | Linux x64 (glibc) |
 | `hollow-vX.Y.Z-linux-x64-musl` | Linux x64 (static, musl) |
+| `hollow-vX.Y.Z-linux-arm64` | Linux arm64 (glibc) |
+| `hollow-vX.Y.Z-linux-arm64-musl` | Linux arm64 (static, musl) |
 | `hollow-vX.Y.Z-macos-arm64` | macOS Apple Silicon |
 
 ```sh

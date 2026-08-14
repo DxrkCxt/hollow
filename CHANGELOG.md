@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- Protocol **26.2** (776).
+- Player skins from Velocity / BungeeCord / BungeeGuard forwarding.
+- Configurable spawn, view distance, fly, hardcore, world time, keep-alive interval, compression, favicon, action bar.
+- Void-fall teleport back to spawn.
+- Clickable NPCs and chest menus with `{player}` `{online}` `{max}` `{ping}` `{uuid}` `{version}` placeholders.
+- Actions: `send_server`, `open_menu`, `message`, `close`, `custom` (`hollow:action` plugin message).
+
 ### Changed
 - Workspace members now live under `crates/`. `cargo run` from the repository
   root still builds the `hollow` binary (`default-members`).

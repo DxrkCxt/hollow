@@ -73,6 +73,18 @@ fn try_read_frame(buf: &mut BytesMut, max_packet_size: i32) -> Result<Option<Byt
 }
 
 fn process_frame(conn: &ClientConnection, frame: BytesMut) {
+    let threshold = conn
+        .shared
+        .compression_threshold
+        .load(std::sync::atomic::Ordering::Relaxed);
+    let frame = if threshold >= 0 {
+        match hollow_protocol::compression::unwrap(&frame, HARD_FRAME_CAP) {
+            Ok(b) => b,
+            Err(_) => return,
+        }
+    } else {
+        frame
+    };
     // Wrap the owned frame directly — no second copy of the inbound bytes.
     let mut msg = ByteMessage::from_buf(frame);
     let version = conn.version();
@@ -180,6 +192,11 @@ pub async fn handle_connection(stream: TcpStream, peer: String, id: u64, server:
         game_profile: std::sync::Mutex::new(GameProfile::default()),
         velocity_login_message_id: std::sync::Mutex::new(-1),
         active: std::sync::atomic::AtomicBool::new(true),
+        compression_threshold: std::sync::atomic::AtomicI32::new(-1),
+        open_menu: std::sync::Mutex::new(None),
+        last_keep_alive_id: std::sync::atomic::AtomicI64::new(0),
+        last_keep_alive_sent_ms: std::sync::atomic::AtomicI64::new(0),
+        ping_ms: std::sync::atomic::AtomicI32::new(0),
     });
 
     let conn = ClientConnection {

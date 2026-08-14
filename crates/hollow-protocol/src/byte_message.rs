@@ -112,6 +112,12 @@ impl ByteMessage {
     pub fn read_u16(&mut self) -> DecodeResult<u16> {
         Ok(u16::from_be_bytes(self.read_n::<2>()?))
     }
+    pub fn read_i16(&mut self) -> DecodeResult<i16> {
+        Ok(i16::from_be_bytes(self.read_n::<2>()?))
+    }
+    pub fn read_f64(&mut self) -> DecodeResult<f64> {
+        Ok(f64::from_be_bytes(self.read_n::<8>()?))
+    }
     pub fn read_i32(&mut self) -> DecodeResult<i32> {
         Ok(i32::from_be_bytes(self.read_n::<4>()?))
     }
@@ -209,6 +215,9 @@ impl ByteMessage {
     }
     pub fn write_i16(&mut self, v: i16) {
         self.buf.put_i16(v);
+    }
+    pub fn write_u16(&mut self, v: u16) {
+        self.buf.put_u16(v);
     }
     pub fn write_i32(&mut self, v: i32) {
         self.buf.put_i32(v);

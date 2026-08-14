@@ -56,6 +56,37 @@ pub fn check_bungee_guard_handshake(
     Some((socket_address_hostname, uuid))
 }
 
+/// Profile properties (skins) from a BungeeCord / BungeeGuard handshake JSON blob.
+pub fn properties_from_bungee_json(json: &str) -> Vec<hollow_data::ProfileProperty> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Vec::new();
+    };
+    let Some(array) = value.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for element in array {
+        let Some(obj) = element.as_object() else {
+            continue;
+        };
+        let Some(name) = obj.get("name").and_then(|n| n.as_str()) else {
+            continue;
+        };
+        if name == "bungeeguard-token" {
+            continue;
+        }
+        let Some(val) = obj.get("value").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let signature = obj
+            .get("signature")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        out.push(hollow_data::ProfileProperty::new(name, val, signature));
+    }
+    out
+}
+
 fn extract_bungee_guard_token(json: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
     let array = value.as_array()?;

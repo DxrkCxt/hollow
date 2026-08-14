@@ -189,6 +189,48 @@ pub fn decode_inbound(
             Ok(Inbound::PluginMessage { channel, data })
         }
 
+        PacketKind::InteractEntity => {
+            let entity_id = buf.read_var_int()?;
+            if version.more_or_equal(Version::V1_8) {
+                let _ty = buf.read_var_int()?;
+            }
+            let sneak = if version.more_or_equal(Version::V1_16) {
+                buf.read_bool().unwrap_or(false)
+            } else {
+                false
+            };
+            Ok(Inbound::InteractEntity { entity_id, sneak })
+        }
+        PacketKind::ClickWindow => {
+            let window_id = if version.more_or_equal(Version::V1_21_2) {
+                buf.read_var_int()?
+            } else {
+                buf.read_u8()? as i32
+            };
+            if version.more_or_equal(Version::V1_17_1) {
+                let _state = buf.read_var_int()?;
+            }
+            let slot = buf.read_i16()?;
+            Ok(Inbound::ClickWindow { window_id, slot })
+        }
+        PacketKind::CloseScreen => {
+            let window_id = if version.more_or_equal(Version::V1_21_2) {
+                buf.read_var_int()?
+            } else {
+                buf.read_u8()? as i32
+            };
+            Ok(Inbound::CloseWindow { window_id })
+        }
+        PacketKind::PlayerPosition | PacketKind::PlayerPositionLook => {
+            if version.more_or_equal(Version::V1_21_2) {
+                // 1.21.2+: teleport id then doubles. Skip what we can.
+                let _ = buf.read_var_int();
+            }
+            let _x = buf.read_f64()?;
+            let y = buf.read_f64()?;
+            Ok(Inbound::PlayerMove { y })
+        }
+
         // ------------------------------------------------------------------
         // Everything else is unexpected as an inbound packet.
         // ------------------------------------------------------------------

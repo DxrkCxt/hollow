@@ -7,13 +7,15 @@
 //! TypeSerializer would do.  The file-copy-on-missing logic mirrors
 //! `LimboConfig.getReader()`.
 
+use std::collections::HashMap;
 use std::fs;
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 
 use hollow_data::TransportType;
 use hollow_data::{
-    BossBar, BossBarColor, BossBarDivision, ForwardingType, InfoForwarding, PingData, Title,
+    BossBar, BossBarColor, BossBarDivision, ClickAction, ForwardingType, InfoForwarding, Menu,
+    MenuItem, Npc, PingData, Title,
 };
 use hollow_text::Component;
 use hollow_world::DimensionType;
@@ -63,6 +65,31 @@ pub struct LimboConfig {
     pub interval: f64,
     pub max_packet_rate: f64,
     pub max_packet_bytes_rate: f64,
+    pub spawn_x: f64,
+    pub spawn_y: f64,
+    pub spawn_z: f64,
+    pub spawn_yaw: f32,
+    pub spawn_pitch: f32,
+    pub view_distance: i32,
+    pub hardcore: bool,
+    pub flying: bool,
+    pub allow_flight: bool,
+    pub flying_speed: f32,
+    pub keep_alive_interval: u64,
+    pub world_time: i64,
+    pub lock_time: bool,
+    pub min_y: f64,
+    pub void_teleport: bool,
+    pub void_message: Component,
+    pub use_action_bar: bool,
+    pub action_bar: Component,
+    pub tab_self: bool,
+    pub compression_threshold: i32,
+    pub compression_level: u32,
+    pub favicon_png: Option<Vec<u8>>,
+    pub entity_id: i32,
+    pub npcs: Vec<Npc>,
+    pub menus: HashMap<String, Menu>,
 }
 
 // ---------------------------------------------------------------------------
@@ -447,6 +474,23 @@ pub fn env_overlays() -> Vec<Overlay> {
     );
     env_bool(&mut v, "HOLLOW_BOSSBAR_ENABLE", &["bossBar", "enable"]);
     env_bool(&mut v, "HOLLOW_TITLE_ENABLE", &["title", "enable"]);
+
+    env_float(&mut v, "HOLLOW_SPAWN_X", &["spawn", "x"]);
+    env_float(&mut v, "HOLLOW_SPAWN_Y", &["spawn", "y"]);
+    env_float(&mut v, "HOLLOW_SPAWN_Z", &["spawn", "z"]);
+    env_int(&mut v, "HOLLOW_VIEW_DISTANCE", &["world", "viewDistance"]);
+    env_int(&mut v, "HOLLOW_KEEP_ALIVE_INTERVAL", &["keepAliveInterval"]);
+    env_int(
+        &mut v,
+        "HOLLOW_COMPRESSION_THRESHOLD",
+        &["compression", "threshold"],
+    );
+    env_section(
+        &mut v,
+        "HOLLOW_ACTION_BAR",
+        &["actionBar", "text"],
+        &["actionBar", "enable"],
+    );
 
     v
 }
@@ -864,6 +908,32 @@ fn parse_config(conf: &serde_norway::Value, root: &Path) -> Result<LimboConfig, 
     let max_packet_rate = get_f64(conf, &["traffic", "maxPacketRate"], -1.0);
     let max_packet_bytes_rate = get_f64(conf, &["traffic", "maxPacketBytesRate"], -1.0);
 
+    let spawn_x = get_f64(conf, &["spawn", "x"], 0.5);
+    let spawn_y = get_f64(conf, &["spawn", "y"], 400.0);
+    let spawn_z = get_f64(conf, &["spawn", "z"], 0.5);
+    let spawn_yaw = get_f32(conf, &["spawn", "yaw"], 0.0);
+    let spawn_pitch = get_f32(conf, &["spawn", "pitch"], 0.0);
+    let view_distance = get_i32(conf, &["world", "viewDistance"], 2).max(2);
+    let hardcore = get_bool(conf, &["world", "hardcore"], false);
+    let flying = get_bool(conf, &["player", "flying"], true);
+    let allow_flight = get_bool(conf, &["player", "allowFlight"], true);
+    let flying_speed = get_f32(conf, &["player", "flyingSpeed"], 0.05);
+    let keep_alive_interval = get_i64(conf, &["keepAliveInterval"], 15).max(1) as u64;
+    let world_time = parse_world_time(conf);
+    let lock_time = get_bool(conf, &["world", "lockTime"], false);
+    let min_y = get_f64(conf, &["world", "minY"], -64.0);
+    let void_teleport = get_bool(conf, &["world", "voidTeleport"], true);
+    let void_message = parse_component(conf, &["world", "voidMessage"]);
+    let use_action_bar = get_bool(conf, &["actionBar", "enable"], false);
+    let action_bar = parse_component(conf, &["actionBar", "text"]);
+    let tab_self = get_bool(conf, &["playerList", "self"], true);
+    let compression_threshold = get_i32(conf, &["compression", "threshold"], -1);
+    let compression_level = get_i32(conf, &["compression", "level"], 6).clamp(0, 9) as u32;
+    let favicon_png = load_favicon(conf, root);
+    let entity_id = get_i32(conf, &["player", "entityId"], 1).max(1);
+    let npcs = parse_npcs(conf);
+    let menus = parse_menus(conf);
+
     Ok(LimboConfig {
         address,
         max_players,
@@ -896,7 +966,236 @@ fn parse_config(conf: &serde_norway::Value, root: &Path) -> Result<LimboConfig, 
         interval,
         max_packet_rate,
         max_packet_bytes_rate,
+        spawn_x,
+        spawn_y,
+        spawn_z,
+        spawn_yaw,
+        spawn_pitch,
+        view_distance,
+        hardcore,
+        flying,
+        allow_flight,
+        flying_speed,
+        keep_alive_interval,
+        world_time,
+        lock_time,
+        min_y,
+        void_teleport,
+        void_message,
+        use_action_bar,
+        action_bar,
+        tab_self,
+        compression_threshold,
+        compression_level,
+        favicon_png,
+        entity_id,
+        npcs,
+        menus,
     })
+}
+
+fn parse_world_time(conf: &serde_norway::Value) -> i64 {
+    if let Some(n) = nav(conf, &["world", "time"]).and_then(|v| v.as_i64()) {
+        return n.clamp(0, 24000);
+    }
+    match get_str(conf, &["world", "time"], "day")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "noon" => 6000,
+        "night" => 13000,
+        "midnight" => 18000,
+        _ => 1000,
+    }
+}
+
+fn load_favicon(conf: &serde_norway::Value, root: &Path) -> Option<Vec<u8>> {
+    let rel = get_str(conf, &["ping", "favicon"], "server-icon.png");
+    if rel.is_empty() {
+        return None;
+    }
+    let path = root.join(rel);
+    fs::read(&path)
+        .ok()
+        .filter(|b| b.starts_with(&[0x89, b'P', b'N', b'G']))
+}
+
+pub fn parse_action(node: &serde_norway::Value) -> ClickAction {
+    if node.is_null() {
+        return ClickAction::None;
+    }
+    if let Some(s) = node.as_str() {
+        return ClickAction::Message {
+            text: s.to_string(),
+        };
+    }
+    let kind = get_str(node, &["type"], "").to_ascii_lowercase();
+    match kind.as_str() {
+        "send_server" | "server" | "connect" => ClickAction::SendServer {
+            server: get_string(node, &["server"], ""),
+        },
+        "open_menu" | "menu" => ClickAction::OpenMenu {
+            menu: get_string(node, &["menu"], ""),
+        },
+        "message" | "msg" | "chat" => ClickAction::Message {
+            text: get_string(node, &["text"], ""),
+        },
+        "close" => ClickAction::Close,
+        "custom" | "custom_action" => ClickAction::Custom {
+            name: get_string(node, &["name"], ""),
+            channel: {
+                let c = get_string(node, &["channel"], "");
+                if c.is_empty() { None } else { Some(c) }
+            },
+            data: {
+                let d = get_string(node, &["data"], "");
+                if d.is_empty() { None } else { Some(d) }
+            },
+        },
+        _ => {
+            if nav(node, &["server"]).is_some() {
+                ClickAction::SendServer {
+                    server: get_string(node, &["server"], ""),
+                }
+            } else if nav(node, &["menu"]).is_some() {
+                ClickAction::OpenMenu {
+                    menu: get_string(node, &["menu"], ""),
+                }
+            } else {
+                ClickAction::None
+            }
+        }
+    }
+}
+
+fn parse_npcs(conf: &serde_norway::Value) -> Vec<Npc> {
+    let Some(seq) = nav(conf, &["npcs"]).and_then(|v| v.as_sequence()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut next_id = 1001;
+    for node in seq {
+        let id = get_string(node, &["id"], "");
+        if id.is_empty() {
+            continue;
+        }
+        let entity_id = {
+            let n = get_i32(node, &["entityId"], 0);
+            if n > 0 {
+                n
+            } else {
+                let e = next_id;
+                next_id += 1;
+                e
+            }
+        };
+        let on_click = nav(node, &["onClick"])
+            .map(parse_action)
+            .unwrap_or(ClickAction::None);
+        out.push(Npc {
+            id,
+            entity_id,
+            name: get_string(node, &["name"], ""),
+            x: get_f64(node, &["x"], 0.5),
+            y: get_f64(node, &["y"], 400.0),
+            z: get_f64(node, &["z"], 2.5),
+            yaw: get_f32(node, &["yaw"], 0.0),
+            pitch: get_f32(node, &["pitch"], 0.0),
+            skin_name: {
+                let s = get_string(node, &["skin"], "");
+                if s.is_empty() { None } else { Some(s) }
+            },
+            skin_value: nonempty_opt(get_string(node, &["skinValue"], "")),
+            skin_signature: nonempty_opt(get_string(node, &["skinSignature"], "")),
+            on_click,
+        });
+    }
+    out
+}
+
+fn nonempty_opt(s: String) -> Option<String> {
+    if s.is_empty() { None } else { Some(s) }
+}
+
+fn parse_menus(conf: &serde_norway::Value) -> HashMap<String, Menu> {
+    let Some(map) = nav(conf, &["menus"]).and_then(|v| v.as_mapping()) else {
+        return HashMap::new();
+    };
+    let mut out = HashMap::new();
+    for (k, node) in map {
+        let Some(id) = k.as_str() else { continue };
+        let size = get_i32(node, &["size"], 27).clamp(9, 54);
+        let mut items = HashMap::new();
+        if let Some(item_map) = nav(node, &["items"]).and_then(|v| v.as_mapping()) {
+            for (ik, item_node) in item_map {
+                let slot = ik
+                    .as_i64()
+                    .or_else(|| ik.as_str().and_then(|s| s.parse().ok()))
+                    .unwrap_or(-1) as i16;
+                if !(0..size as i16).contains(&slot) {
+                    continue;
+                }
+                let lore = nav(item_node, &["lore"])
+                    .and_then(|v| v.as_sequence())
+                    .map(|seq| {
+                        seq.iter()
+                            .filter_map(|x| x.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                items.insert(
+                    slot,
+                    MenuItem {
+                        material: get_string(item_node, &["material"], "paper"),
+                        name: get_string(item_node, &["name"], ""),
+                        lore,
+                        amount: get_i32(item_node, &["amount"], 1).max(1),
+                        on_click: nav(item_node, &["onClick"])
+                            .map(parse_action)
+                            .unwrap_or(ClickAction::None),
+                    },
+                );
+            }
+        }
+        out.insert(
+            id.to_string(),
+            Menu {
+                id: id.to_string(),
+                title: get_string(node, &["title"], id),
+                size,
+                items,
+            },
+        );
+    }
+    out
+}
+
+#[cfg(test)]
+mod action_tests {
+    use super::*;
+
+    #[test]
+    fn parse_send_server_action() {
+        let v: serde_norway::Value =
+            serde_norway::from_str("type: send_server\nserver: lobby\n").unwrap();
+        match parse_action(&v) {
+            ClickAction::SendServer { server } => assert_eq!(server, "lobby"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_custom_action() {
+        let v: serde_norway::Value =
+            serde_norway::from_str("type: custom\nname: warp\ndata: a\n").unwrap();
+        match parse_action(&v) {
+            ClickAction::Custom { name, data, .. } => {
+                assert_eq!(name, "warp");
+                assert_eq!(data.as_deref(), Some("a"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

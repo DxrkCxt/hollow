@@ -10,7 +10,7 @@ to log a client in and keep the connection alive.
 
 Author: **DxrkCxt**.
 
-- Native protocol support **1.7.2 → 26.1** — no ViaVersion.
+- Native protocol support **1.7.2 → 26.2** — no ViaVersion.
 - Async on `tokio` (no thread-per-player). ~18 KB RAM and effectively no CPU
   per held connection; see [Benchmark](#benchmark).
 - BungeeCord, BungeeGuard, and Velocity (modern) info forwarding.
@@ -18,6 +18,7 @@ Author: **DxrkCxt**.
 - Configure with `settings.yml`, `HOLLOW_*` env vars, or CLI flags.
   One image, many instances.
 - Console: `help`, `conn`, `mem`, `version`, `stop`.
+- Clickable NPCs and custom chest menus (`send_server`, `open_menu`, `custom` plugin message) with `{player}` / `{online}` / `{ping}` placeholders.
 - Docker / Compose with a built-in `HEALTHCHECK`, plus a [Pterodactyl egg](pterodactyl/eggs/egg-hollow.json).
 
 **Docs:** [architecture](docs/architecture.md) ·

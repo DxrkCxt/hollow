@@ -4,6 +4,7 @@
 
 use uuid::Uuid;
 
+use hollow_data::ProfileProperty;
 use hollow_protocol::ByteMessage;
 use hollow_protocol::packet::PacketOut;
 use hollow_protocol::registry::{PacketKind, Version};
@@ -13,6 +14,8 @@ pub struct PacketPlayerInfo {
     pub game_mode: i32,
     pub username: String,
     pub uuid: Uuid,
+    pub properties: Vec<ProfileProperty>,
+    pub listed: bool,
 }
 
 impl Default for PacketPlayerInfo {
@@ -21,6 +24,23 @@ impl Default for PacketPlayerInfo {
             game_mode: 3,
             username: String::new(),
             uuid: Uuid::nil(),
+            properties: Vec::new(),
+            listed: true,
+        }
+    }
+}
+
+fn write_properties(buf: &mut ByteMessage, properties: &[ProfileProperty]) {
+    buf.write_var_int(properties.len() as i32);
+    for p in properties {
+        buf.write_string(&p.name);
+        buf.write_string(&p.value);
+        match &p.signature {
+            Some(sig) => {
+                buf.write_bool(true);
+                buf.write_string(sig);
+            }
+            None => buf.write_bool(false),
         }
     }
 }
@@ -28,37 +48,31 @@ impl Default for PacketPlayerInfo {
 impl PacketOut for PacketPlayerInfo {
     fn encode(&self, buf: &mut ByteMessage, version: Version) {
         if version.less(Version::V1_8) {
-            // Pre-1.8: username + online bool + ping short
             buf.write_string(&self.username);
             buf.write_bool(true);
             buf.write_i16(0);
         } else if version.more_or_equal(Version::V1_19_3) {
-            // 1.19.3+: EnumSet<Action> as fixed bitset (6 bits: ADD_PLAYER=0, INITIALIZE_CHAT=1,
-            // UPDATE_GAMEMODE=2, UPDATE_LISTED=3, UPDATE_LATENCY=4, UPDATE_DISPLAY_NAME=5)
-            // We send: ADD_PLAYER(bit 0), UPDATE_GAMEMODE(bit 2), UPDATE_LISTED(bit 3)
-            // => 0b00001101 = 0x0D, padded to (6+8)>>3 = 1 byte
             buf.write_fixed_bit_set(&[true, false, true, true, false, false], 6);
 
-            buf.write_var_int(1); // array length
+            buf.write_var_int(1);
             buf.write_uuid(self.uuid);
             buf.write_string(&self.username);
-            buf.write_var_int(0); // properties: empty
+            write_properties(buf, &self.properties);
 
-            buf.write_bool(true); // UPDATE_LISTED: listed = true
-            buf.write_var_int(self.game_mode); // UPDATE_GAMEMODE: game mode
+            buf.write_bool(self.listed);
+            buf.write_var_int(self.game_mode);
         } else {
-            // 1.8–1.19.2: ADD_PLAYER action
-            buf.write_var_int(0); // action: add player
-            buf.write_var_int(1); // array length
+            buf.write_var_int(0);
+            buf.write_var_int(1);
             buf.write_uuid(self.uuid);
             buf.write_string(&self.username);
-            buf.write_var_int(0); // properties: empty
+            write_properties(buf, &self.properties);
             buf.write_var_int(self.game_mode);
-            buf.write_var_int(60); // ping
-            buf.write_bool(false); // has display name
+            buf.write_var_int(60);
+            buf.write_bool(false);
 
             if version.more_or_equal(Version::V1_19) {
-                buf.write_bool(false); // has chat session
+                buf.write_bool(false);
             }
         }
     }

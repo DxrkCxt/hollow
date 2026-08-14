@@ -33,6 +33,7 @@ pub struct DimensionRegistry {
     codec_1_21_9: NbtCompound,
     codec_1_21_11: NbtCompound,
     codec_26_1: NbtCompound,
+    codec_26_2: NbtCompound,
 
     tags_1_20_5: NbtCompound,
     tags_1_21: NbtCompound,
@@ -44,6 +45,7 @@ pub struct DimensionRegistry {
     tags_1_21_9: NbtCompound,
     tags_1_21_11: NbtCompound,
     tags_26_1: NbtCompound,
+    tags_26_2: NbtCompound,
 }
 
 impl DimensionRegistry {
@@ -92,6 +94,7 @@ impl DimensionRegistry {
                 "../resources/dimension/codec_1_21_11.nbt"
             )),
             codec_26_1: read_gzip_compound(include_bytes!("../resources/dimension/codec_26_1.nbt")),
+            codec_26_2: read_gzip_compound(include_bytes!("../resources/dimension/codec_26_2.nbt")),
 
             tags_1_20_5: read_gzip_compound(include_bytes!(
                 "../resources/dimension/tags_1_20_5.nbt"
@@ -119,12 +122,15 @@ impl DimensionRegistry {
                 "../resources/dimension/tags_1_21_11.nbt"
             )),
             tags_26_1: read_gzip_compound(include_bytes!("../resources/dimension/tags_26_1.nbt")),
+            tags_26_2: read_gzip_compound(include_bytes!("../resources/dimension/tags_26_2.nbt")),
         }
     }
 
     /// Port of getRegistryByVersion: pick the right codec compound for the version.
     fn get_registry_by_version(&self, version: Version) -> &NbtCompound {
-        if version.more_or_equal(Version::V26_1) {
+        if version.more_or_equal(Version::V26_2) {
+            &self.codec_26_2
+        } else if version.more_or_equal(Version::V26_1) {
             &self.codec_26_1
         } else if version.more_or_equal(Version::V1_21_11) {
             &self.codec_1_21_11
@@ -330,7 +336,9 @@ impl DimensionRegistry {
         &self,
         version: Version,
     ) -> HashMap<String, HashMap<String, Vec<i32>>> {
-        let tags = if version.more_or_equal(Version::V26_1) {
+        let tags = if version.more_or_equal(Version::V26_2) {
+            &self.tags_26_2
+        } else if version.more_or_equal(Version::V26_1) {
             &self.tags_26_1
         } else if version.more_or_equal(Version::V1_21_11) {
             &self.tags_1_21_11

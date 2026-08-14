@@ -74,6 +74,7 @@ versions! {
     (V1_21_9, 773, "1.21.9"),
     (V1_21_11, 774, "1.21.11"),
     (V26_1, 775, "26.1"),
+    (V26_2, 776, "26.2"),
 }
 
 impl Version {
@@ -130,7 +131,13 @@ impl Version {
     }
 
     /// Resolve a version from a protocol number, equivalent to `Version.of(int)`.
+    ///
+    /// Negative numbers (ViaVersion's "don't care") map to the latest supported
+    /// protocol so a handshake of `-1` still lands on a real version.
     pub fn of(protocol_number: i32) -> Version {
+        if protocol_number < 0 {
+            return Self::max();
+        }
         Self::VALUES
             .iter()
             .copied()
@@ -146,14 +153,15 @@ mod tests {
     #[test]
     fn min_max() {
         assert_eq!(Version::min(), Version::V1_7_2);
-        assert_eq!(Version::max(), Version::V26_1);
+        assert_eq!(Version::max(), Version::V26_2);
     }
 
     #[test]
     fn of_known_and_unknown() {
         assert_eq!(Version::of(47), Version::V1_8);
         assert_eq!(Version::of(767), Version::V1_21);
-        assert_eq!(Version::of(-1), Version::Undefined);
+        assert_eq!(Version::of(-1), Version::max());
+        assert_eq!(Version::of(776), Version::V26_2);
         assert_eq!(Version::of(99999), Version::Undefined);
     }
 

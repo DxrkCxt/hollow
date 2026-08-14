@@ -71,4 +71,18 @@ pub enum Inbound {
         channel: String,
         data: Vec<u8>,
     },
+    InteractEntity {
+        entity_id: i32,
+        sneak: bool,
+    },
+    ClickWindow {
+        window_id: i32,
+        slot: i16,
+    },
+    CloseWindow {
+        window_id: i32,
+    },
+    PlayerMove {
+        y: f64,
+    },
 }

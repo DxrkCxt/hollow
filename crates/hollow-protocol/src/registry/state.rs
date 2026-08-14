@@ -42,6 +42,18 @@ pub enum PacketKind {
     SpawnPosition,
     GameEvent,
     ChunkWithLight,
+    SetCompression,
+    SpawnPlayer,
+    SpawnEntity,
+    EntityHeadLook,
+    UpdateTime,
+    OpenScreen,
+    WindowItems,
+    CloseScreen,
+    InteractEntity,
+    ClickWindow,
+    PlayerPosition,
+    PlayerPositionLook,
 }
 
 impl PacketKind {
@@ -81,6 +93,18 @@ impl PacketKind {
             SpawnPosition => "PacketSpawnPosition",
             GameEvent => "PacketGameEvent",
             ChunkWithLight => "PacketChunkWithLight",
+            SetCompression => "PacketSetCompression",
+            SpawnPlayer => "PacketSpawnPlayer",
+            SpawnEntity => "PacketSpawnEntity",
+            EntityHeadLook => "PacketEntityHeadLook",
+            UpdateTime => "PacketUpdateTime",
+            OpenScreen => "PacketOpenScreen",
+            WindowItems => "PacketWindowItems",
+            CloseScreen => "PacketCloseScreen",
+            InteractEntity => "PacketInteractEntity",
+            ClickWindow => "PacketClickWindow",
+            PlayerPosition => "PacketPlayerPosition",
+            PlayerPositionLook => "PacketPlayerPositionLook",
         }
     }
 }
@@ -231,6 +255,7 @@ impl Registry {
             server.register(LoginAcknowledged, &[m(0x03, V1_20_2, max)]);
             client.register(LoginDisconnect, &[m(0x00, min, max)]);
             client.register(LoginSuccess, &[m(0x02, min, max)]);
+            client.register(SetCompression, &[m(0x03, V1_8, max)]);
             client.register(LoginPluginRequest, &[m(0x04, min, max)]);
             states.insert(State::Login, DirMappings { server, client });
         }
@@ -636,6 +661,233 @@ impl Registry {
                     m(0x27, V1_21_5, V1_21_7),
                     m(0x2C, V1_21_9, V1_21_11),
                     m(0x2D, V26_1, max),
+                ],
+            );
+
+            server.register(
+                InteractEntity,
+                &[
+                    m(0x02, V1_7_2, V1_8),
+                    m(0x0A, V1_9, V1_11_1),
+                    m(0x0B, V1_12, V1_12),
+                    m(0x0A, V1_12_1, V1_12_2),
+                    m(0x0D, V1_13, V1_13_2),
+                    m(0x0E, V1_14, V1_16_4),
+                    m(0x0D, V1_17, V1_18_2),
+                    m(0x0F, V1_19, V1_19),
+                    m(0x10, V1_19_1, V1_19_1),
+                    m(0x0F, V1_19_3, V1_19_3),
+                    m(0x10, V1_19_4, V1_20),
+                    m(0x12, V1_20_2, V1_20_2),
+                    m(0x13, V1_20_3, V1_20_3),
+                    m(0x16, V1_20_5, V1_21),
+                    m(0x18, V1_21_2, V1_21_5),
+                    m(0x19, V1_21_6, V1_21_11),
+                    m(0x1A, V26_1, max),
+                ],
+            );
+            server.register(
+                ClickWindow,
+                &[
+                    m(0x0E, V1_7_2, V1_8),
+                    m(0x07, V1_9, V1_11_1),
+                    m(0x08, V1_12, V1_12),
+                    m(0x07, V1_12_1, V1_12_2),
+                    m(0x08, V1_13, V1_13_2),
+                    m(0x09, V1_14, V1_16_4),
+                    m(0x08, V1_17, V1_18_2),
+                    m(0x0A, V1_19, V1_19),
+                    m(0x0B, V1_19_1, V1_19_1),
+                    m(0x0A, V1_19_3, V1_19_3),
+                    m(0x0B, V1_19_4, V1_20),
+                    m(0x0D, V1_20_2, V1_20_3),
+                    m(0x0E, V1_20_5, V1_21),
+                    m(0x10, V1_21_2, V1_21_5),
+                    m(0x11, V1_21_6, V1_21_11),
+                    m(0x12, V26_1, max),
+                ],
+            );
+            server.register(
+                CloseScreen,
+                &[
+                    m(0x0D, V1_7_2, V1_8),
+                    m(0x08, V1_9, V1_11_1),
+                    m(0x09, V1_12, V1_12),
+                    m(0x08, V1_12_1, V1_12_2),
+                    m(0x09, V1_13, V1_13_2),
+                    m(0x0A, V1_14, V1_16_4),
+                    m(0x09, V1_17, V1_18_2),
+                    m(0x0B, V1_19, V1_19),
+                    m(0x0C, V1_19_1, V1_19_1),
+                    m(0x0B, V1_19_3, V1_19_3),
+                    m(0x0C, V1_19_4, V1_20),
+                    m(0x0E, V1_20_2, V1_20_3),
+                    m(0x0F, V1_20_5, V1_21),
+                    m(0x11, V1_21_2, V1_21_5),
+                    m(0x12, V1_21_6, V1_21_11),
+                    m(0x13, V26_1, max),
+                ],
+            );
+            server.register(
+                PlayerPosition,
+                &[
+                    m(0x04, V1_7_2, V1_8),
+                    m(0x0C, V1_9, V1_11_1),
+                    m(0x0E, V1_12, V1_12),
+                    m(0x0D, V1_12_1, V1_13_2),
+                    m(0x11, V1_14, V1_15_2),
+                    m(0x12, V1_16, V1_16_4),
+                    m(0x11, V1_17, V1_18_2),
+                    m(0x13, V1_19, V1_19),
+                    m(0x14, V1_19_1, V1_19_1),
+                    m(0x13, V1_19_3, V1_19_3),
+                    m(0x14, V1_19_4, V1_20),
+                    m(0x16, V1_20_2, V1_20_2),
+                    m(0x17, V1_20_3, V1_20_3),
+                    m(0x1A, V1_20_5, V1_21),
+                    m(0x1C, V1_21_2, V1_21_5),
+                    m(0x1D, V1_21_6, V1_21_11),
+                    m(0x1E, V26_1, max),
+                ],
+            );
+            server.register(
+                PlayerPositionLook,
+                &[
+                    m(0x06, V1_7_2, V1_8),
+                    m(0x0D, V1_9, V1_11_1),
+                    m(0x0F, V1_12, V1_12),
+                    m(0x0E, V1_12_1, V1_13_2),
+                    m(0x12, V1_14, V1_15_2),
+                    m(0x13, V1_16, V1_16_4),
+                    m(0x12, V1_17, V1_18_2),
+                    m(0x14, V1_19, V1_19),
+                    m(0x15, V1_19_1, V1_19_1),
+                    m(0x14, V1_19_3, V1_19_3),
+                    m(0x15, V1_19_4, V1_20),
+                    m(0x17, V1_20_2, V1_20_2),
+                    m(0x18, V1_20_3, V1_20_3),
+                    m(0x1B, V1_20_5, V1_21),
+                    m(0x1D, V1_21_2, V1_21_5),
+                    m(0x1E, V1_21_6, V1_21_11),
+                    m(0x1F, V26_1, max),
+                ],
+            );
+
+            client.register(
+                SpawnPlayer,
+                &[
+                    m(0x0C, V1_7_2, V1_8),
+                    m(0x05, V1_9, V1_15_2),
+                    m(0x04, V1_16, V1_18_2),
+                    m(0x02, V1_19, V1_19_3),
+                    m(0x03, V1_19_4, V1_20),
+                ],
+            );
+            client.register(
+                SpawnEntity,
+                &[m(0x00, V1_9, V1_19_3), m(0x01, V1_19_4, max)],
+            );
+            client.register(
+                EntityHeadLook,
+                &[
+                    m(0x19, V1_7_2, V1_8),
+                    m(0x34, V1_9, V1_11_1),
+                    m(0x35, V1_12, V1_12),
+                    m(0x36, V1_12_1, V1_12_2),
+                    m(0x39, V1_13, V1_13_2),
+                    m(0x3B, V1_14, V1_14_4),
+                    m(0x3C, V1_15, V1_15_2),
+                    m(0x3B, V1_16, V1_16_1),
+                    m(0x3A, V1_16_2, V1_16_4),
+                    m(0x3E, V1_17, V1_18_2),
+                    m(0x3C, V1_19, V1_19),
+                    m(0x3F, V1_19_1, V1_19_1),
+                    m(0x3E, V1_19_3, V1_19_3),
+                    m(0x42, V1_19_4, V1_20),
+                    m(0x44, V1_20_2, V1_20_2),
+                    m(0x46, V1_20_3, V1_20_3),
+                    m(0x48, V1_20_5, V1_21),
+                    m(0x4D, V1_21_2, V1_21_4),
+                    m(0x4C, V1_21_5, V1_21_7),
+                    m(0x51, V1_21_9, V1_21_11),
+                    m(0x53, V26_1, max),
+                ],
+            );
+            client.register(
+                UpdateTime,
+                &[
+                    m(0x03, V1_7_2, V1_8),
+                    m(0x44, V1_9, V1_11_1),
+                    m(0x46, V1_12, V1_12),
+                    m(0x47, V1_12_1, V1_12_2),
+                    m(0x4A, V1_13, V1_13_2),
+                    m(0x4E, V1_14, V1_16_4),
+                    m(0x58, V1_17, V1_17_1),
+                    m(0x59, V1_18, V1_19),
+                    m(0x5C, V1_19_1, V1_19_1),
+                    m(0x5A, V1_19_3, V1_19_3),
+                    m(0x5E, V1_19_4, V1_20),
+                    m(0x60, V1_20_2, V1_20_2),
+                    m(0x62, V1_20_3, V1_20_3),
+                    m(0x64, V1_20_5, V1_21),
+                    m(0x6B, V1_21_2, V1_21_4),
+                    m(0x6A, V1_21_5, V1_21_7),
+                    m(0x6F, V1_21_9, V1_21_11),
+                    m(0x71, V26_1, max),
+                ],
+            );
+            client.register(
+                OpenScreen,
+                &[
+                    m(0x2D, V1_7_2, V1_8),
+                    m(0x13, V1_9, V1_13_2),
+                    m(0x2E, V1_14, V1_14_4),
+                    m(0x2F, V1_15, V1_15_2),
+                    m(0x2E, V1_16, V1_16_1),
+                    m(0x2D, V1_16_2, V1_16_4),
+                    m(0x2E, V1_17, V1_18_2),
+                    m(0x2B, V1_19, V1_19),
+                    m(0x2D, V1_19_1, V1_19_1),
+                    m(0x2C, V1_19_3, V1_19_3),
+                    m(0x30, V1_19_4, V1_20),
+                    m(0x31, V1_20_2, V1_20_3),
+                    m(0x33, V1_20_5, V1_21),
+                    m(0x35, V1_21_2, V1_21_4),
+                    m(0x34, V1_21_5, V1_21_7),
+                    m(0x39, V1_21_9, V1_21_11),
+                    m(0x3B, V26_1, max),
+                ],
+            );
+            client.register(
+                WindowItems,
+                &[
+                    m(0x30, V1_7_2, V1_8),
+                    m(0x14, V1_9, V1_13_2),
+                    m(0x14, V1_14, V1_14_4),
+                    m(0x15, V1_15, V1_15_2),
+                    m(0x14, V1_16, V1_16_1),
+                    m(0x13, V1_16_2, V1_18_2),
+                    m(0x11, V1_19, V1_19_1),
+                    m(0x10, V1_19_3, V1_19_3),
+                    m(0x12, V1_19_4, V1_20),
+                    m(0x13, V1_20_2, V1_21_4),
+                    m(0x12, V1_21_5, max),
+                ],
+            );
+            client.register(
+                CloseScreen,
+                &[
+                    m(0x2E, V1_7_2, V1_8),
+                    m(0x12, V1_9, V1_13_2),
+                    m(0x13, V1_14, V1_14_4),
+                    m(0x14, V1_15, V1_15_2),
+                    m(0x13, V1_16, V1_16_1),
+                    m(0x12, V1_16_2, V1_18_2),
+                    m(0x10, V1_19, V1_19_1),
+                    m(0x0F, V1_19_3, V1_19_3),
+                    m(0x11, V1_19_4, V1_20),
+                    m(0x12, V1_20_2, V1_21_4),
+                    m(0x11, V1_21_5, max),
                 ],
             );
 

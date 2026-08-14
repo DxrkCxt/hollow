@@ -59,11 +59,12 @@ pub async fn run(config: LimboConfig) -> std::io::Result<()> {
 
     let listener = bind_listener(address)?;
 
-    // Keep-alive broadcast every 5 seconds.
+    // Keep-alive broadcast (vanilla default 15s; configurable).
     {
         let server = server.clone();
+        let secs = server.config.keep_alive_interval.max(1);
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(5));
+            let mut interval = tokio::time::interval(Duration::from_secs(secs));
             loop {
                 interval.tick().await;
                 for shared in server.connections.all_shared() {

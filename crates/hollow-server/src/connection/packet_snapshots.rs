@@ -77,50 +77,51 @@ impl PacketSnapshots {
             .create_versioned_dimension(dimension_registry);
 
         let mut join_game = PacketLogin::with_dimension(versioned_dimension.clone());
-        join_game.entity_id = 0;
+        join_game.entity_id = config.entity_id;
         join_game.enable_respawn_screen = true;
         join_game.flat = false;
         join_game.game_mode = config.game_mode;
         join_game.secure_profile = config.secure_profile;
-        join_game.hardcore = false;
+        join_game.hardcore = config.hardcore;
         join_game.max_players = config.max_players;
         join_game.previous_game_mode = -1;
         join_game.reduced_debug_info = true;
         join_game.debug = false;
-        join_game.view_distance = 0;
+        join_game.view_distance = config.view_distance;
         join_game.seed = 0;
 
         let mut player_abilities = PacketPlayerAbilities::default();
-        player_abilities.flying_speed = 0.0;
-        player_abilities.flying = true;
+        player_abilities.flying_speed = config.flying_speed;
+        player_abilities.flying = config.flying;
+        player_abilities.can_fly = config.allow_flight;
         player_abilities.field_of_view = 0.1;
 
         let teleport_id = (Uuid::new_v4().as_u128() as i32) & i32::MAX;
 
         let pos_and_look_legacy = PacketPlayerPositionAndLook {
-            x: 0.0,
-            y: 64.0,
-            z: 0.0,
-            yaw: 0.0,
-            pitch: 0.0,
+            x: config.spawn_x,
+            y: config.spawn_y,
+            z: config.spawn_z,
+            yaw: config.spawn_yaw,
+            pitch: config.spawn_pitch,
             teleport_id,
         };
         let pos_and_look = PacketPlayerPositionAndLook {
-            x: 0.0,
-            y: 400.0,
-            z: 0.0,
-            yaw: 0.0,
-            pitch: 0.0,
+            x: config.spawn_x,
+            y: config.spawn_y,
+            z: config.spawn_z,
+            yaw: config.spawn_yaw,
+            pitch: config.spawn_pitch,
             teleport_id,
         };
 
         let spawn_position = PacketSpawnPosition {
             dimension_key: versioned_dimension.key().clone(),
-            x: 0,
-            y: 400,
-            z: 0,
-            yaw: 0.0,
-            pitch: 0.0,
+            x: config.spawn_x as i64,
+            y: config.spawn_y as i64,
+            z: config.spawn_z as i64,
+            yaw: config.spawn_yaw,
+            pitch: config.spawn_pitch,
         };
 
         let declare_commands = PacketDeclareCommands {
@@ -131,6 +132,8 @@ impl PacketSnapshots {
             game_mode: config.game_mode,
             username: player_list_name.clone(),
             uuid,
+            properties: Vec::new(),
+            listed: true,
         };
 
         let packet_plugin_message = if config.use_brand_name {

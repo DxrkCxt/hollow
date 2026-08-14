@@ -38,6 +38,8 @@ pub struct PacketStatusResponse {
     pub description: Component,
     /// Optional sample player list (may be empty).
     pub sample: Vec<PlayerInfo>,
+    /// Optional PNG favicon as `data:image/png;base64,...`.
+    pub favicon: Option<String>,
 }
 
 impl Default for PacketStatusResponse {
@@ -49,6 +51,7 @@ impl Default for PacketStatusResponse {
             online_players: 0,
             description: Component::empty(),
             sample: Vec::new(),
+            favicon: None,
         }
     }
 }
@@ -86,6 +89,9 @@ impl PacketOut for PacketStatusResponse {
         root.insert("version".into(), Value::Object(version_obj));
         root.insert("players".into(), Value::Object(players_obj));
         root.insert("description".into(), description_value);
+        if let Some(icon) = &self.favicon {
+            root.insert("favicon".into(), Value::String(icon.clone()));
+        }
 
         let json = Value::Object(root).to_string();
         buf.write_string(&json);
