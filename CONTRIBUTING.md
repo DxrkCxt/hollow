@@ -22,7 +22,7 @@ binary and the umbrella re-export; everything else is an internal library.
 Do not introduce cycles.
 
 Embedded dimension codecs stay in `crates/hollow-world/resources/`. The default
-`settings.yml` template lives in `crates/hollow-server/resources/`.
+`config.yml` template (and `settings/` examples) live in `crates/hollow-server/resources/`.
 
 ## Development loop
 
@@ -42,7 +42,7 @@ Please:
 - Add or extend tests for anything you change. Protocol and text crates already
   have table-style unit tests — follow that pattern.
 - State **which Minecraft versions** you actually joined with. Hollow covers
-  1.7.2 → 26.1; a change that only works on 1.21 is fine if you say so.
+  1.7.2 → 26.3. Note any feature-specific version limits in your change.
 - Do not add a dependency without a reason that cannot be met by what we
   already have.
 
@@ -59,7 +59,7 @@ Fix Velocity modern forwarding on 1.20.5
 ## Reporting issues
 
 Use the GitHub issue templates. Include `hollow --version`, the client version,
-the proxy/forwarding type if any, and a minimal `settings.yml` or CLI invocation.
+the proxy/forwarding type if any, and a minimal `config.yml` or CLI invocation.
 Redact secrets.
 
 Security reports go through [SECURITY.md](SECURITY.md), not a public issue.
