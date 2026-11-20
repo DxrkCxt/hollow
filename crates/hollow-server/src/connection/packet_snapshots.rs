@@ -170,11 +170,8 @@ impl PacketSnapshots {
 
             let time = PacketUpdateTime {
                 world_age: 0,
-                time_of_day: if config.world.lock_time {
-                    -config.world.time.saturating_abs()
-                } else {
-                    config.world.time
-                },
+                time_of_day: config.world.time,
+                tick_day_time: !config.world.lock_time,
             };
             let mut wire = Vec::new();
             let time_before_self_tab = if config.player.tab_self {
