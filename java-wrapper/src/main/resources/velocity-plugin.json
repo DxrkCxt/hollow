@@ -1,0 +1,7 @@
+{
+  "id": "hollow",
+  "name": "Hollow",
+  "version": "${project.version}",
+  "main": "io.github.dxrkcxt.hollow.wrapper.HollowVelocity",
+  "dependencies": []
+}
