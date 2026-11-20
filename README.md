@@ -96,7 +96,7 @@ other `config.yml` keys.
 | `HOLLOW_WORKER_THREADS` | `workerThreads` | Tokio worker threads |
 | `HOLLOW_TRAFFIC_ENABLE`, `HOLLOW_TRAFFIC_INTERVAL`, `HOLLOW_MAX_PACKET_SIZE`, `HOLLOW_MAX_PACKET_RATE`, `HOLLOW_MAX_PACKET_BYTES_RATE` | `traffic.*` | |
 
-The full map, the YAML reference, and `--healthcheck` are in
+The environment map, the YAML reference, and `--healthcheck` are in
 [docs/configuration.md](docs/configuration.md).
 
 ## Workspace

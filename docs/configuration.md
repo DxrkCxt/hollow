@@ -158,7 +158,8 @@ without an argument to restore `player.flyingSpeed`.
 
 Set `commands.transfer: transfer` to enable `/transfer <host> [port]` for
 Minecraft 1.20.5 and later. The player’s Minecraft client opens the connection
-to the specified hostname or IP address. The default port is `25567`.
+to the specified hostname or IP address, using destination port `25565` when
+the command omits the port.
 `acceptTransfers` controls incoming transfers independently. A Vanilla
 destination accepts transfers with `accepts-transfers=true` in
 `server.properties`.
