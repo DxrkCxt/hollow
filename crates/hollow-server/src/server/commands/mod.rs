@@ -10,10 +10,10 @@ pub mod version;
 
 use std::sync::Arc;
 
-use crate::server::LimboServer;
+use crate::server::HollowServer;
 use crate::server::log;
 
-pub fn dispatch(server: &Arc<LimboServer>, input: &str) {
+pub fn dispatch(server: &Arc<HollowServer>, input: &str) {
     let name = input.split_whitespace().next().unwrap_or("");
     match name {
         "help" => help::execute(),

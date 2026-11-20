@@ -6,10 +6,11 @@
 use std::io::BufRead;
 use std::sync::Arc;
 
-use crate::server::LimboServer;
+use crate::server::HollowServer;
 use crate::server::commands;
 
-pub fn start(server: Arc<LimboServer>) {
+pub fn start(server: Arc<HollowServer>) {
+    let server = Arc::downgrade(&server);
     let _ = std::thread::Builder::new()
         .name("hollow-commands".to_string())
         .spawn(move || {
@@ -18,6 +19,9 @@ pub fn start(server: Arc<LimboServer>) {
             while let Some(Ok(line)) = lines.next() {
                 let cmd = line.trim();
                 if !cmd.is_empty() {
+                    let Some(server) = server.upgrade() else {
+                        break;
+                    };
                     commands::dispatch(&server, cmd);
                 }
             }

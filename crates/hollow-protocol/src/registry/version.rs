@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 macro_rules! versions {
-    ($(($variant:ident, $num:expr, $name:expr)),* $(,)?) => {
+    ($(($variant:ident, $num:literal, $name:expr)),* $(,)?) => {
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
         pub enum Version {
             $($variant),*
@@ -17,6 +17,17 @@ macro_rules! versions {
 
             pub fn display_name(self) -> &'static str {
                 match self { $(Version::$variant => $name),* }
+            }
+
+            /// Resolve a protocol number. ViaVersion's negative numbers use the latest version.
+            pub fn of(protocol_number: i32) -> Version {
+                if protocol_number < 0 {
+                    return Self::max();
+                }
+                match protocol_number {
+                    $($num => Self::$variant,)*
+                    _ => Self::Undefined,
+                }
             }
         }
     };
@@ -75,14 +86,12 @@ versions! {
     (V1_21_11, 774, "1.21.11"),
     (V26_1, 775, "26.1"),
     (V26_2, 776, "26.2"),
+    (V26_3, 777, "26.3"),
 }
 
 impl Version {
-    fn index(self) -> usize {
-        Self::VALUES
-            .iter()
-            .position(|&v| v == self)
-            .expect("version present in VALUES")
+    pub(crate) const fn index(self) -> usize {
+        self as usize
     }
 
     /// Previous version in declaration order, equivalent to the `prev` field.
@@ -129,21 +138,6 @@ impl Version {
     pub fn max() -> Version {
         *Self::VALUES.last().expect("VALUES non-empty")
     }
-
-    /// Resolve a version from a protocol number, equivalent to `Version.of(int)`.
-    ///
-    /// Negative numbers (ViaVersion's "don't care") map to the latest supported
-    /// protocol so a handshake of `-1` still lands on a real version.
-    pub fn of(protocol_number: i32) -> Version {
-        if protocol_number < 0 {
-            return Self::max();
-        }
-        Self::VALUES
-            .iter()
-            .copied()
-            .find(|v| v.protocol_number() == protocol_number)
-            .unwrap_or(Version::Undefined)
-    }
 }
 
 #[cfg(test)]
@@ -153,7 +147,7 @@ mod tests {
     #[test]
     fn min_max() {
         assert_eq!(Version::min(), Version::V1_7_2);
-        assert_eq!(Version::max(), Version::V26_2);
+        assert_eq!(Version::max(), Version::V26_3);
     }
 
     #[test]
@@ -162,6 +156,7 @@ mod tests {
         assert_eq!(Version::of(767), Version::V1_21);
         assert_eq!(Version::of(-1), Version::max());
         assert_eq!(Version::of(776), Version::V26_2);
+        assert_eq!(Version::of(777), Version::V26_3);
         assert_eq!(Version::of(99999), Version::Undefined);
     }
 

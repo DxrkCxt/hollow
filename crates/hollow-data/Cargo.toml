@@ -2,7 +2,7 @@
 
 [package]
 name = "hollow-data"
-description = "Hollow — shared configuration data types: namespaced keys, boss bar, title, ping data, info forwarding, transport type"
+description = "Hollow — shared configuration data types: namespaced keys, boss bar, title, ping, forwarding, NPCs, holograms, menus, join items"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,10 +16,6 @@ publish.workspace = true
 
 [lints]
 workspace = true
-
-[features]
-# Mirrors the workspace `io-uring` feature so TransportType::is_available() can gate it.
-io-uring = []
 
 [dependencies]
 hollow-text.workspace = true

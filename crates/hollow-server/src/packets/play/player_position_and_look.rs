@@ -69,6 +69,8 @@ impl PacketPlayerPositionAndLook {
         buf.write_f64(0.0);
         buf.write_f32(self.yaw);
         buf.write_f32(self.pitch);
-        buf.write_i32(0x08);
+        // All axes absolute. 0x08 is "relative yaw" and leaves 26.2
+        // waiting on Joining world if it never applies the spawn look.
+        buf.write_i32(0);
     }
 }

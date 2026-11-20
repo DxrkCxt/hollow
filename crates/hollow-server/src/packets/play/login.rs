@@ -28,6 +28,8 @@ pub struct PacketLogin {
     pub limited_crafting: bool,
     pub portal_cooldown: i32,
     pub sea_level: i32,
+    /// 26.2+ `online_mode` boolean, written before `secure_profile`.
+    pub online_mode: bool,
     pub secure_profile: bool,
 }
 
@@ -59,6 +61,7 @@ impl PacketLogin {
             limited_crafting: false,
             portal_cooldown: 0,
             sea_level: 0,
+            online_mode: false,
             secure_profile: false,
         }
     }
@@ -173,8 +176,14 @@ impl PacketOut for PacketLogin {
             // Dimension name (world name)
             buf.write_namespaced_key(&self.dimension.key().to_string());
             buf.write_i64(self.seed);
-            buf.write_u8(self.game_mode as u8);
-            buf.write_i8(self.previous_game_mode as i8);
+            if version.more_or_equal(Version::V26_3) {
+                buf.write_var_int(self.game_mode);
+                // Mojang's OPTIONAL_VAR_INT reserves zero for absence.
+                buf.write_var_int(self.previous_game_mode.saturating_add(1).max(0));
+            } else {
+                buf.write_u8(self.game_mode as u8);
+                buf.write_i8(self.previous_game_mode as i8);
+            }
         }
 
         // Debug / flat (1.16+)
@@ -198,7 +207,10 @@ impl PacketOut for PacketLogin {
             buf.write_var_int(self.sea_level);
         }
 
-        // Secure profile (1.20.5+)
+        // Online mode (26.2+), then enforces secure chat (1.20.5+).
+        if version.more_or_equal(Version::V26_2) {
+            buf.write_bool(self.online_mode);
+        }
         if version.more_or_equal(Version::V1_20_5) {
             buf.write_bool(self.secure_profile);
         }
@@ -206,5 +218,56 @@ impl PacketOut for PacketLogin {
 
     fn kind(&self) -> PacketKind {
         PacketKind::JoinGame
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hollow_world::{DimensionRegistry, DimensionType};
+
+    #[test]
+    fn v26_2_writes_online_mode_before_secure_profile() {
+        let registry = DimensionRegistry::load();
+        let dim = DimensionType::Overworld.create_versioned_dimension(&registry);
+        let mut packet = PacketLogin::with_dimension(dim);
+        packet.secure_profile = true;
+        packet.online_mode = false;
+
+        let mut v261 = ByteMessage::new();
+        packet.encode(&mut v261, Version::V26_1);
+        let mut v262 = ByteMessage::new();
+        packet.encode(&mut v262, Version::V26_2);
+
+        let older = v261.to_byte_array();
+        let newer = v262.to_byte_array();
+        assert_eq!(newer.len(), older.len() + 1, "26.2 adds one boolean");
+        assert_eq!(older[older.len() - 1], 1, "26.1 ends with secure_profile");
+        assert_eq!(newer[newer.len() - 2], 0, "26.2 online_mode");
+        assert_eq!(
+            newer[newer.len() - 1],
+            1,
+            "26.2 still ends with secure_profile"
+        );
+    }
+
+    #[test]
+    fn v26_3_encodes_previous_game_mode_as_offset_varint() {
+        let registry = DimensionRegistry::load();
+        let dim = DimensionType::Overworld.create_versioned_dimension(&registry);
+        let mut packet = PacketLogin::with_dimension(dim);
+        packet.game_mode = 3;
+        packet.portal_cooldown = 7;
+        packet.sea_level = 63;
+
+        for (previous_game_mode, encoded_mode) in [(-1, 0), (2, 3)] {
+            packet.previous_game_mode = previous_game_mode;
+            let mut wire = ByteMessage::new();
+            packet.encode(&mut wire, Version::V26_3);
+            assert!(
+                wire.as_read_slice()
+                    .ends_with(&[3, encoded_mode, 0, 0, 0, 7, 63, 0, 0,])
+            );
+        }
     }
 }

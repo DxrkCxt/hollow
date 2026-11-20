@@ -64,6 +64,19 @@ impl ByteMessage {
         ByteMessage { buf, reader: 0 }
     }
 
+    pub(crate) fn with_prefix_capacity(prefix_len: usize, capacity: usize) -> ByteMessage {
+        let mut buf = BytesMut::with_capacity(capacity);
+        buf.resize(prefix_len, 0);
+        ByteMessage {
+            buf,
+            reader: prefix_len,
+        }
+    }
+
+    pub(crate) fn into_buf(self) -> BytesMut {
+        self.buf
+    }
+
     pub fn readable_bytes(&self) -> usize {
         self.buf.len() - self.reader
     }
@@ -115,6 +128,9 @@ impl ByteMessage {
     pub fn read_i16(&mut self) -> DecodeResult<i16> {
         Ok(i16::from_be_bytes(self.read_n::<2>()?))
     }
+    pub fn read_f32(&mut self) -> DecodeResult<f32> {
+        Ok(f32::from_be_bytes(self.read_n::<4>()?))
+    }
     pub fn read_f64(&mut self) -> DecodeResult<f64> {
         Ok(f64::from_be_bytes(self.read_n::<8>()?))
     }
@@ -126,33 +142,29 @@ impl ByteMessage {
     }
 
     pub fn read_bytes(&mut self, n: usize) -> DecodeResult<Vec<u8>> {
+        Ok(self.read_slice(n)?.to_vec())
+    }
+
+    pub fn read_slice(&mut self, n: usize) -> DecodeResult<&[u8]> {
         self.ensure(n)?;
-        let v = self.buf[self.reader..self.reader + n].to_vec();
+        let start = self.reader;
         self.reader += n;
-        Ok(v)
+        Ok(&self.buf[start..self.reader])
     }
 
     pub fn read_var_int(&mut self) -> DecodeResult<i32> {
-        let readable = self.readable_bytes();
-        if readable == 0 {
-            return err("Empty buffer");
-        }
-        let k = self.read_u8()? as i32;
-        if (k & 0x80) != 0x80 {
-            return Ok(k);
-        }
-        let max_read = readable.min(5);
-        let mut i = k & 0x7F;
-        let mut j = 1usize;
-        while j < max_read {
-            let k2 = self.read_u8()? as i32;
-            i |= (k2 & 0x7F) << (j * 7);
-            if (k2 & 0x80) != 0x80 {
-                return Ok(i);
+        let readable = self.as_read_slice();
+        match peek_var_int(readable) {
+            Ok(Some((value, consumed))) => {
+                self.reader += consumed;
+                Ok(value)
             }
-            j += 1;
+            Ok(None) if readable.is_empty() => err("Empty buffer"),
+            Ok(None) | Err(_) => {
+                self.reader += readable.len().min(5);
+                err("Bad VarInt")
+            }
         }
-        err("Bad VarInt")
     }
 
     pub fn read_string(&mut self) -> DecodeResult<String> {
@@ -165,20 +177,21 @@ impl ByteMessage {
             return err("Negative string length");
         }
         let len = len as usize;
-        if len > max_len * 3 {
+        let max_bytes = max_len.saturating_mul(3);
+        if len > max_bytes {
             return err(format!(
-                "Cannot receive string longer than {} (got {len} bytes)",
-                max_len * 3
+                "Cannot receive string longer than {max_bytes} (got {len} bytes)"
             ));
         }
-        let bytes = self.read_bytes(len)?;
-        let s = String::from_utf8(bytes).map_err(|_| DecodeError("Invalid UTF-8 string".into()))?;
-        if s.chars().count() > max_len {
+        let bytes = self.read_slice(len)?;
+        // Invalid sequences become U+FFFD so a bad nick cannot drop the connection.
+        let s = String::from_utf8_lossy(bytes);
+        if s.len() > max_len && s.chars().count() > max_len {
             return err(format!(
                 "Cannot receive string longer than {max_len} characters"
             ));
         }
-        Ok(s)
+        Ok(s.into_owned())
     }
 
     pub fn read_uuid(&mut self) -> DecodeResult<Uuid> {
@@ -189,6 +202,10 @@ impl ByteMessage {
 
     /// Equivalent to readArray(limit): a varint-prefixed byte blob limited in size.
     pub fn read_array_limited(&mut self, limit: usize) -> DecodeResult<Vec<u8>> {
+        Ok(self.read_array_slice_limited(limit)?.to_vec())
+    }
+
+    pub fn read_array_slice_limited(&mut self, limit: usize) -> DecodeResult<&[u8]> {
         let len = self.read_var_int()?;
         if len < 0 {
             return err("Negative array length");
@@ -199,7 +216,7 @@ impl ByteMessage {
                 "Cannot receive byte array longer than {limit} (got {len} bytes)"
             ));
         }
-        self.read_bytes(len)
+        self.read_slice(len)
     }
 
     // ---- primitive writes ----
@@ -239,6 +256,18 @@ impl ByteMessage {
         put_var_int(&mut self.buf, value);
     }
 
+    pub fn write_var_long(&mut self, value: i64) {
+        let mut uv = value as u64;
+        loop {
+            if (uv & !0x7F) == 0 {
+                self.buf.put_u8(uv as u8);
+                return;
+            }
+            self.buf.put_u8(((uv & 0x7F) | 0x80) as u8);
+            uv >>= 7;
+        }
+    }
+
     pub fn write_string(&mut self, s: &str) {
         let bytes = s.as_bytes();
         self.write_var_int(bytes.len() as i32);
@@ -251,17 +280,15 @@ impl ByteMessage {
         self.buf.put_u64(lsb);
     }
 
-    /// Fixed-length bitset of `size` bits, little-endian within bytes, padded to
-    /// `(size + 8) >> 3` bytes — matching ByteMessage.writeFixedBitSet exactly.
+    /// Fixed-length bitset of `size` bits, little-endian within each byte.
     pub fn write_fixed_bit_set(&mut self, bits: &[bool], size: usize) {
-        let num_bytes = (size + 8) >> 3;
-        let mut bytes = vec![0u8; num_bytes];
-        for (i, &b) in bits.iter().enumerate() {
+        let start = self.buf.len();
+        self.buf.resize(start + size.div_ceil(8), 0);
+        for (i, &b) in bits.iter().take(size).enumerate() {
             if b {
-                bytes[i >> 3] |= 1 << (i & 7);
+                self.buf[start + (i >> 3)] |= 1 << (i & 7);
             }
         }
-        self.buf.put_slice(&bytes);
     }
 
     pub fn write_namespaced_key(&mut self, key: &str) {
@@ -272,6 +299,27 @@ impl ByteMessage {
         let bytes = nbt::write_compound(compound, version);
         self.buf.put_slice(&bytes);
     }
+}
+
+/// Decode a VarInt prefix, leaving incomplete input distinct from invalid input.
+pub fn peek_var_int(buf: &[u8]) -> Result<Option<(i32, usize)>, &'static str> {
+    let Some((&first, rest)) = buf.split_first() else {
+        return Ok(None);
+    };
+    if first < 0x80 {
+        return Ok(Some((i32::from(first), 1)));
+    }
+    let mut value = u32::from(first & 0x7F);
+    for (i, &byte) in rest.iter().take(4).enumerate() {
+        if i == 3 && byte > 0x0F {
+            return Err("Bad VarInt");
+        }
+        value |= u32::from(byte & 0x7F) << ((i + 1) * 7);
+        if byte < 0x80 {
+            return Ok(Some((value as i32, i + 2)));
+        }
+    }
+    Ok(None)
 }
 
 /// Write a VarInt into any `BufMut` — `BytesMut` or `Vec<u8>`. Sharing this lets the
@@ -347,6 +395,31 @@ mod tests {
         m.write_var_int(128);
         m.write_var_int(255);
         assert_eq!(m.to_byte_array(), vec![0x00, 0x7F, 0x80, 0x01, 0xFF, 0x01]);
+    }
+
+    #[test]
+    fn var_int_prefix_can_be_read_incrementally() {
+        assert_eq!(peek_var_int(&[]), Ok(None));
+        assert_eq!(peek_var_int(&[0x80]), Ok(None));
+        assert_eq!(peek_var_int(&[0x80, 0x01, 0x00]), Ok(Some((128, 2))));
+    }
+
+    #[test]
+    fn fixed_bit_set_uses_exact_byte_width() {
+        let mut m = ByteMessage::new();
+        m.write_u8(0x42);
+        m.write_fixed_bit_set(&[true, false, true], 8);
+        assert_eq!(m.as_read_slice(), &[0x42, 0x05]);
+    }
+
+    #[test]
+    fn invalid_utf8_becomes_replacement() {
+        let mut m = ByteMessage::new();
+        m.write_var_int(1);
+        m.write_u8(0xFF);
+        let mut r = ByteMessage::from_bytes(&m.to_byte_array());
+        let s = r.read_string_max(16).unwrap();
+        assert_eq!(s, "\u{FFFD}");
     }
 
     #[test]

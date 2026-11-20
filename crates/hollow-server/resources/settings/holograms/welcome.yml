@@ -1,0 +1,34 @@
+#
+# Holograms. type: auto | text_display | item_display | armor_stand
+# auto = one block, two presentations: modern (1.19.4+ display) and legacy (stands).
+# Display extras (scale, shadow, alignment, ...) apply on 1.19.4+ only.
+#
+id: welcome
+type: auto
+x: 0.5
+z: 0.5
+modern:
+  type: text_display
+  y: 402.8
+  billboard: center
+  shadow: true
+  seeThrough: true
+  alignment: center
+  opacity: 255
+  scale: 1.25
+  translation: [0, 0, 0]
+  viewRange: 1.0
+  shadowRadius: 0.0
+  shadowStrength: 1.0
+  defaultBackground: true
+  lines:
+    - "<gradient:blue:white>Hollow"
+    - "<gray>Online: {online}/{max}"
+legacy:
+  type: armor_stand
+  y: 401.5
+  small: true
+  marker: true
+  lines:
+    - "&bHollow"
+    - "&7Online: {online}"

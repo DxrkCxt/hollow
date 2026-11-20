@@ -13,6 +13,9 @@ use hollow_data::InfoForwarding;
 use hollow_protocol::ByteMessage;
 use hollow_protocol::uuid_util;
 
+mod floodgate;
+pub(crate) use floodgate::floodgate_handshake;
+
 type HmacSha256 = Hmac<Sha256>;
 
 pub const VELOCITY_MAX_SUPPORTED_FORWARDING_VERSION: u8 = 1;

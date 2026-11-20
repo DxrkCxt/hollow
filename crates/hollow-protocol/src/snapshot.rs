@@ -23,6 +23,12 @@ impl PacketSnapshot {
         self.kind
     }
 
+    /// Access the already-encoded body for one version, without copying it.
+    pub fn body(&self, version: Version) -> Option<&[u8]> {
+        let mapped = self.mappings.get(&version).copied().unwrap_or(version);
+        self.version_messages.get(&mapped).map(AsRef::as_ref)
+    }
+
     /// Build a snapshot by encoding `encode_fn` for each version (skipping UNDEFINED).
     pub fn build<F>(kind: PacketKind, versions: &[Version], encode_fn: F) -> PacketSnapshot
     where
@@ -71,8 +77,7 @@ impl PacketSnapshot {
 
 impl PacketOut for PacketSnapshot {
     fn encode(&self, buf: &mut ByteMessage, version: Version) {
-        let mapped = self.mappings.get(&version).copied().unwrap_or(version);
-        if let Some(message) = self.version_messages.get(&mapped) {
+        if let Some(message) = self.body(version) {
             buf.write_bytes(message);
         }
     }

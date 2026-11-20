@@ -1,0 +1,27 @@
+#
+# Chest menu. Filename (or `id`) is the menu name used by open_menu.
+# Slot numbers are 0-based. Materials: paper, compass, grass_block, ...
+#
+id: servers
+title: "<blue>Servers"
+size: 27
+items:
+  11:
+    material: grass_block
+    name: "<green>Survival"
+    lore:
+      - "<gray>Online here: {online}"
+      - "<gray>Click to join"
+    onClick:
+      type: send_server
+      server: survival
+  15:
+    material: book
+    name: "<yellow>Info"
+    lore:
+      - "Hello {player}"
+      - "Ping: {ping}ms"
+    onClick:
+      type: custom
+      name: info
+      data: "{player}"

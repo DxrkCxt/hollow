@@ -1,5 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-pub mod limbo_config;
+//! YAML configuration: load, overlays, and typed `config.yml`.
 
-pub use limbo_config::{LimboConfig, Overlay, env_overlays};
+mod error;
+mod features;
+mod floodgate;
+mod hollow_config;
+mod overlay;
+mod settings;
+mod world;
+mod yaml;
+
+pub use error::ConfigError;
+pub use floodgate::FloodgateSettings;
+pub use hollow_config::HollowConfig;
+pub use overlay::{Overlay, env_overlays};
+pub use settings::{
+    PlayerSettings, PresentationSettings, SpawnSettings, TrafficSettings, WorldBorderSettings,
+    WorldSettings,
+};

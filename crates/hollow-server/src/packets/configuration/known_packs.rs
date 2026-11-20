@@ -4,12 +4,7 @@ use hollow_protocol::ByteMessage;
 use hollow_protocol::packet::PacketOut;
 use hollow_protocol::registry::{PacketKind, Version};
 
-#[derive(Clone, Debug)]
-pub struct KnownPack {
-    pub namespace: String,
-    pub id: String,
-    pub version: String,
-}
+pub use hollow_protocol::KnownPack;
 
 #[derive(Clone, Debug, Default)]
 pub struct PacketKnownPacks {

@@ -1,86 +1,68 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::future::poll_fn;
+use std::io::{self, IoSlice};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use bytes::BytesMut;
+use bytes::{Buf, Bytes, BytesMut};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::mpsc::{self, UnboundedReceiver};
+use tokio::net::tcp::{ReadHalf, WriteHalf};
+use tokio::sync::{Notify, SemaphorePermit};
 
 use crate::packets::decode_inbound;
-use crate::server::LimboServer;
+use crate::server::HollowServer;
 use crate::server::log;
-use hollow_protocol::ByteMessage;
-use hollow_protocol::registry::{State, registry};
+use crate::skins::SkinLookup;
+use hollow_protocol::{ByteMessage, byte_message::peek_var_int, compression};
+use hollow_protocol::{
+    Inbound,
+    registry::{State, registry},
+};
 
-use super::client_connection::{ClientConnection, ConnShared, Outbound};
+use super::client_connection::{ClientConnection, ConnShared, red_text};
 use super::game_profile::GameProfile;
+use super::outbound::OutboundMailbox;
 use super::packet_handler;
+use super::packet_snapshots::PacketSnapshots;
 use super::traffic::TrafficLimiter;
 
 const HARD_FRAME_CAP: i32 = 16 * 1024 * 1024;
 
-/// Read a varint from the front of `buf` without consuming, returning (value, len).
-fn peek_varint(buf: &[u8]) -> Option<(i32, usize)> {
-    let mut value: i32 = 0;
-    let mut i = 0usize;
-    while i < 5 {
-        if i >= buf.len() {
-            return None;
-        }
-        let b = buf[i];
-        value |= ((b & 0x7F) as i32) << (i * 7);
-        i += 1;
-        if (b & 0x80) == 0 {
-            return Some((value, i));
-        }
-    }
-    None
-}
+const WRITE_BATCH: usize = 8;
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Try to split one complete frame out of `buf` (length-prefixed). Skips leading 0x00.
-/// Returns Err if the length is invalid or exceeds `max_packet_size` (when > 0).
-fn try_read_frame(buf: &mut BytesMut, max_packet_size: i32) -> Result<Option<BytesMut>, String> {
-    let mut start = 0;
-    while start < buf.len() && buf[start] == 0 {
-        start += 1;
-    }
-    if start > 0 {
-        let _ = buf.split_to(start);
-    }
-    if buf.is_empty() {
+fn try_read_frame(buf: &mut BytesMut, cap: i32) -> io::Result<Option<BytesMut>> {
+    let Some((length, prefix)) = peek_var_int(buf).map_err(io::Error::other)? else {
         return Ok(None);
-    }
-    let (length, consumed) = match peek_varint(buf) {
-        Some(v) => v,
-        None => return Ok(None),
     };
-    if length < 0 {
-        return Err(format!("Bad VarInt length: {length}"));
+    if length <= 0 || length > cap {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid packet length",
+        ));
     }
-    if max_packet_size > 0 && length > max_packet_size {
-        return Err(format!("Packet too big: {length} > {max_packet_size}"));
-    }
-    let total = consumed + length as usize;
-    if buf.len() < total {
+    let length = length as usize;
+    if buf.len() < prefix + length {
         return Ok(None);
     }
-    let _ = buf.split_to(consumed);
-    // `split_to` hands back an owned BytesMut slice of the read buffer with no copy.
-    let frame = buf.split_to(length as usize);
-    Ok(Some(frame))
+    buf.advance(prefix);
+    Ok(Some(buf.split_to(length)))
 }
 
-fn process_frame(conn: &ClientConnection, frame: BytesMut) {
-    let threshold = conn
-        .shared
-        .compression_threshold
-        .load(std::sync::atomic::Ordering::Relaxed);
+fn decode_frame(conn: &ClientConnection, frame: BytesMut, cap: i32) -> Option<Inbound> {
+    let threshold = conn.shared.compression_threshold.load(Ordering::Relaxed);
     let frame = if threshold >= 0 {
-        match hollow_protocol::compression::unwrap(&frame, HARD_FRAME_CAP) {
-            Ok(b) => b,
-            Err(_) => return,
+        match compression::unwrap_frame(frame, cap) {
+            Ok(body) => body,
+            Err(_) => {
+                conn.shared.close();
+                return None;
+            }
         }
     } else {
         frame
@@ -90,14 +72,8 @@ fn process_frame(conn: &ClientConnection, frame: BytesMut) {
     let version = conn.version();
     let state = conn.state();
 
-    let id = match msg.read_var_int() {
-        Ok(i) => i,
-        Err(_) => return,
-    };
-    let reg = match registry().server_registry(state, version) {
-        Some(r) => r,
-        None => return,
-    };
+    let id = msg.read_var_int().ok()?;
+    let reg = registry().server_registry(state, version)?;
     let kind = match reg.get_kind(id) {
         Some(k) => k,
         None => {
@@ -105,86 +81,144 @@ fn process_frame(conn: &ClientConnection, frame: BytesMut) {
             // hit this every time; only build the message when debug logging is on.
             if log::is_debug() {
                 log::debug(format!(
-                    "Undefined incoming packet: 0x{id:X} [{version:?}|{}]",
-                    state.name()
+                    "in undefined 0x{id:X} [{version:?}|{}] body={}",
+                    state.name(),
+                    msg.as_read_slice().len()
                 ));
             }
-            return;
+            return None;
         }
     };
+    if log::is_debug() {
+        log::debug(format!(
+            "in {} [{:?}|{}] 0x{id:X} body={}",
+            kind.class_name(),
+            version,
+            state.name(),
+            msg.as_read_slice().len()
+        ));
+    }
     match decode_inbound(kind, &mut msg, version) {
-        Ok(inbound) => packet_handler::handle(conn, inbound),
+        Ok(inbound) => Some(inbound),
         Err(e) => {
             if log::is_debug() {
                 log::debug(format!("Cannot decode packet 0x{id:X}: {e}"));
             }
+            None
         }
     }
 }
 
-async fn writer_task(stream: Arc<TcpStream>, mut rx: UnboundedReceiver<Outbound>) {
-    // We write through a clone of the stream handle; tokio TcpStream supports
-    // concurrent read/write via shared reference split, but here we own a write loop.
-    let mut writer = WriteHandle { stream };
-    while let Some(msg) = rx.recv().await {
-        if msg.is_empty() {
-            let _ = writer.flush_close().await;
-            break;
+async fn process_frame(conn: &ClientConnection, frame: BytesMut, cap: i32) {
+    let Some(inbound) = decode_frame(conn, frame, cap) else {
+        return;
+    };
+    let spawn = match (inbound, &conn.server.skins) {
+        (Inbound::LoginStart { username, .. }, Some(skins))
+            if conn.shared.encode_state() == State::Login
+                && conn.shared.uuid().is_none()
+                && (conn.server.config.max_players <= 0
+                    || conn.server.connections.count()
+                        < conn.server.config.max_players as usize) =>
+        {
+            Box::pin(login_with_skin(conn, skins, username)).await
         }
-        if writer.write_all(&msg).await.is_err() {
-            break;
-        }
-        loop {
-            match rx.try_recv() {
-                Ok(m) if m.is_empty() => {
-                    let _ = writer.flush_close().await;
-                    return;
-                }
-                Ok(m) => {
-                    if writer.write_all(&m).await.is_err() {
-                        return;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
+        (inbound, _) => packet_handler::handle(conn, inbound),
+    };
+    if !spawn {
+        return;
+    }
+    let version = conn.version();
+    if conn.server.snapshots.needs_schematic(version)
+        && let Err(error) =
+            Box::pin(PacketSnapshots::prepare_schematic(&conn.server, version)).await
+    {
+        log::error(format!("Failed to prepare schematic packets: {error}"));
+        conn.disconnect(red_text("Could not prepare the world"));
+        return;
+    }
+    conn.spawn_player();
+}
+
+async fn login_with_skin(conn: &ClientConnection, skins: &SkinLookup, username: String) -> bool {
+    if let Some(property) = skins.lookup(&username).await {
+        conn.shared
+            .game_profile
+            .lock()
+            .unwrap()
+            .properties
+            .push(property);
+    }
+    packet_handler::handle_login_start(conn, username)
+}
+
+async fn write_loop(mut stream: WriteHalf<'_>, outbound: &OutboundMailbox) -> io::Result<()> {
+    loop {
+        let mut batch: [Bytes; WRITE_BATCH] = std::array::from_fn(|_| Bytes::new());
+        let Some((len, charge)) = outbound.recv_batch(&mut batch).await else {
+            return stream.shutdown().await;
+        };
+
+        let result = write_batch(&mut stream, &mut batch[..len]).await;
+        drop(batch);
+        outbound.written(charge);
+        result?;
     }
 }
 
-// Small adapter so we can write to a shared TcpStream from the writer task while the
-// read half is used by the read loop.
-struct WriteHandle {
-    stream: Arc<TcpStream>,
-}
-impl WriteHandle {
-    async fn write_all(&mut self, data: &[u8]) -> std::io::Result<()> {
-        let mut written = 0;
-        while written < data.len() {
-            self.stream.writable().await?;
-            match self.stream.try_write(&data[written..]) {
-                Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
-                Ok(n) => written += n,
-                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
-                Err(e) => return Err(e),
+async fn write_batch(
+    stream: &mut (impl AsyncWrite + Unpin),
+    batch: &mut [Bytes],
+) -> io::Result<()> {
+    let mut cursor = 0;
+    while cursor < batch.len() {
+        // Keep only the frame cursors when a socket stalls. A vectored write
+        // borrows pointers made on the stack for the duration of this poll.
+        let write = poll_fn(|cx| {
+            let stream = Pin::new(&mut *stream);
+            let remaining = &batch[cursor..];
+            if let [single] = remaining {
+                return stream.poll_write(cx, single);
             }
+            let mut slices = std::array::from_fn::<_, WRITE_BATCH, _>(|_| IoSlice::new(&[]));
+            for (slice, frame) in slices.iter_mut().zip(remaining.iter()) {
+                *slice = IoSlice::new(frame);
+            }
+            stream.poll_write_vectored(cx, &slices[..remaining.len()])
+        });
+        let mut written = tokio::time::timeout(WRITE_TIMEOUT, write).await??;
+        if written == 0 {
+            return Err(io::ErrorKind::WriteZero.into());
         }
-        Ok(())
+        while let Some(first) = batch.get_mut(cursor) {
+            if written < first.len() {
+                first.advance(written);
+                break;
+            }
+            written -= first.len();
+            *first = Bytes::new();
+            cursor += 1;
+        }
     }
-    async fn flush_close(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
+    Ok(())
 }
 
 /// Handle one accepted connection for its whole lifetime.
-pub async fn handle_connection(stream: TcpStream, peer: String, id: u64, server: Arc<LimboServer>) {
+pub async fn handle_connection(
+    mut stream: TcpStream,
+    peer: String,
+    id: u64,
+    server: Arc<HollowServer>,
+) {
+    let Ok(admission) = server.pending_sessions.try_acquire() else {
+        return;
+    };
+    let mut shutdown = server.connection_shutdown.subscribe();
     let _ = stream.set_nodelay(true);
-
-    let stream = Arc::new(stream);
-    let (tx, rx) = mpsc::unbounded_channel::<Outbound>();
-
     let shared = Arc::new(ConnShared {
         id,
-        sender: tx,
+        outbound: OutboundMailbox::default(),
+        closed: Notify::new(),
         encode_state: std::sync::Mutex::new(State::Handshaking),
         decode_state: std::sync::Mutex::new(State::Handshaking),
         version: std::sync::Mutex::new(hollow_protocol::registry::Version::min()),
@@ -193,10 +227,38 @@ pub async fn handle_connection(stream: TcpStream, peer: String, id: u64, server:
         velocity_login_message_id: std::sync::Mutex::new(-1),
         active: std::sync::atomic::AtomicBool::new(true),
         compression_threshold: std::sync::atomic::AtomicI32::new(-1),
+        compression_level: std::sync::atomic::AtomicU32::new(server.config.compression_level),
         open_menu: std::sync::Mutex::new(None),
         last_keep_alive_id: std::sync::atomic::AtomicI64::new(0),
         last_keep_alive_sent_ms: std::sync::atomic::AtomicI64::new(0),
         ping_ms: std::sync::atomic::AtomicI32::new(0),
+        flying: std::sync::atomic::AtomicBool::new(
+            server.config.player.flying || server.config.player.game_mode == 3,
+        ),
+        can_fly: std::sync::atomic::AtomicBool::new(
+            server.config.player.allow_flight || server.config.player.game_mode == 3,
+        ),
+        flying_speed: std::sync::atomic::AtomicU32::new(
+            server.config.player.flying_speed.to_bits(),
+        ),
+        luckperms_last_ts: std::sync::atomic::AtomicI64::new(0),
+        placeholders_last_ts: std::sync::atomic::AtomicI64::new(0),
+        tab_team: std::sync::Mutex::new(None),
+        visible_eid: server.next_visible_eid(),
+        visible_pose: std::sync::Mutex::new(crate::play::world::visibility::VisiblePose::new(
+            crate::connection::PlayerPose::new(
+                server.config.spawn.x,
+                server.config.spawn.y,
+                server.config.spawn.z,
+                server.config.spawn.yaw,
+                server.config.spawn.pitch,
+            ),
+        )),
+        held_hotbar: std::sync::atomic::AtomicI32::new(0),
+        scoreboard: std::sync::Mutex::new(crate::play::scoreboard::SidebarState::default()),
+        configuration_sent: std::sync::atomic::AtomicBool::new(false),
+        configuration_finishing: std::sync::atomic::AtomicBool::new(false),
+        play_ready: std::sync::atomic::AtomicBool::new(false),
     });
 
     let conn = ClientConnection {
@@ -204,90 +266,135 @@ pub async fn handle_connection(stream: TcpStream, peer: String, id: u64, server:
         server: server.clone(),
     };
 
-    let writer = tokio::spawn(writer_task(stream.clone(), rx));
-
-    let read_timeout = server.config.read_timeout.max(0) as u64;
-    let mut limiter = if server.config.use_traffic_limits {
-        Some(TrafficLimiter::new(
-            server.config.max_packet_size,
-            server.config.interval,
-            server.config.max_packet_rate,
-            server.config.max_packet_bytes_rate,
-        ))
+    let read_timeout = (server.config.read_timeout > 0)
+        .then(|| Duration::from_millis(server.config.read_timeout as u64));
+    let traffic = &server.config.traffic;
+    let mut limiter = traffic.enable.then(|| {
+        TrafficLimiter::new(
+            traffic.max_packet_size,
+            traffic.interval,
+            traffic.max_packet_rate,
+            traffic.max_packet_bytes_rate,
+        )
+    });
+    let cap = if traffic.enable && traffic.max_packet_size > 0 {
+        HARD_FRAME_CAP.min(traffic.max_packet_size)
     } else {
-        None
+        HARD_FRAME_CAP
     };
-    let peer = shared.address();
 
-    let read_stream = stream.clone();
-    let _ = read_loop(read_stream, &conn, read_timeout, peer, &mut limiter).await;
+    let (reader, writer) = stream.split();
+    let write = write_loop(writer, &shared.outbound);
+    tokio::pin!(write);
+    let finish_writes = tokio::select! {
+        _ = read_loop(reader, &conn, read_timeout, cap, &mut limiter, admission) => true,
+        _ = shared.closed.notified() => true,
+        _ = shutdown.wait_for(|stopping| *stopping) => true,
+        _ = &mut write => false,
+    };
+    shared.close();
 
-    shared.active.store(false, Ordering::Relaxed);
-    let st = shared.state();
-    if st == State::Play || st == State::Configuration {
+    if shared.play_ready.load(Ordering::Acquire) && !*shutdown.borrow() {
+        let _peers = server.peer_lifecycle.lock().unwrap();
+        crate::play::on_leave(&conn);
+        server.connections.remove_connection(&conn);
+    } else {
         server.connections.remove_connection(&conn);
     }
-    // Tell the writer to flush and stop, then close the socket.
-    let _ = shared.sender.send(Vec::new());
-    let _ = writer.await;
+
+    if finish_writes {
+        let _ = tokio::time::timeout(CLOSE_TIMEOUT, write).await;
+    }
+    shared.outbound.discard();
+}
+
+async fn read_frame(
+    stream: &mut ReadHalf<'_>,
+    buf: &mut BytesMut,
+    cap: i32,
+) -> io::Result<Option<BytesMut>> {
+    loop {
+        if let Some(frame) = try_read_frame(buf, cap)? {
+            return Ok(Some(frame));
+        }
+        // Large frames must not leave a large allocation behind for held clients.
+        if buf.is_empty() && buf.capacity() > 64 * 1024 {
+            *buf = BytesMut::with_capacity(256);
+        }
+        if stream.read_buf(buf).await? == 0 {
+            return Ok(None);
+        }
+    }
 }
 
 async fn read_loop(
-    stream: Arc<TcpStream>,
+    mut stream: ReadHalf<'_>,
     conn: &ClientConnection,
-    read_timeout_ms: u64,
-    peer: String,
+    timeout: Option<Duration>,
+    cap: i32,
     limiter: &mut Option<TrafficLimiter>,
-) -> std::io::Result<()> {
-    let mut buf = BytesMut::with_capacity(4096);
-    let mut chunk = [0u8; 4096];
-
+    admission: SemaphorePermit<'_>,
+) -> io::Result<()> {
+    let mut buf = BytesMut::with_capacity(256);
+    let mut joining = Some(admission);
+    let join_deadline =
+        timeout.and_then(|duration| tokio::time::Instant::now().checked_add(duration));
     loop {
-        // Drain any complete frames already buffered.
-        loop {
-            match try_read_frame(&mut buf, HARD_FRAME_CAP) {
-                Ok(Some(frame)) => {
-                    if let Some(lim) = limiter.as_mut()
-                        && let Err(reason) = lim.check(frame.len() as i32)
-                    {
-                        log::info(format!("Closed {peer} due to {reason}"));
-                        return Ok(());
-                    }
-                    process_frame(conn, frame);
-                    if !conn.shared.is_connected() {
-                        return Ok(());
-                    }
-                }
-                Ok(None) => break,
-                Err(_) => return Ok(()),
-            }
+        let next = read_frame(&mut stream, &mut buf, cap);
+        let frame = match (joining.is_some(), join_deadline, timeout) {
+            (true, Some(deadline), _) => tokio::time::timeout_at(deadline, next).await??,
+            (_, _, Some(duration)) => tokio::time::timeout(duration, next).await??,
+            _ => next.await?,
+        };
+        let Some(frame) = frame else { return Ok(()) };
+        if frame.len() > 64 * 1024 {
+            // A split frame may still own the allocation backing a small remaining tail.
+            buf = BytesMut::from(buf.as_ref());
         }
 
-        stream.readable().await?;
-        let read_fut = async {
-            loop {
-                match stream.try_read(&mut chunk) {
-                    Ok(n) => return Ok::<usize, std::io::Error>(n),
-                    Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        stream.readable().await?;
-                    }
-                    Err(e) => return Err(e),
-                }
+        if let Some(limiter) = limiter.as_mut()
+            && let Err(reason) = limiter.check(frame.len() as i32)
+        {
+            if log::is_debug() {
+                log::debug(format!("Closed {} due to {reason}", conn.shared.address()));
             }
-        };
-
-        let n = if read_timeout_ms > 0 {
-            match tokio::time::timeout(Duration::from_millis(read_timeout_ms), read_fut).await {
-                Ok(r) => r?,
-                Err(_) => return Ok(()), // read timeout -> close
-            }
+            return Ok(());
+        }
+        let handling = process_frame(conn, frame, cap);
+        if let (true, Some(deadline)) = (joining.is_some(), join_deadline) {
+            tokio::time::timeout_at(deadline, handling).await?;
         } else {
-            read_fut.await?
-        };
-
-        if n == 0 {
-            return Ok(()); // EOF
+            handling.await;
         }
-        buf.extend_from_slice(&chunk[..n]);
+        if !conn.shared.is_connected() {
+            return Ok(());
+        }
+        if joining.is_some() && conn.shared.is_play_ready() {
+            joining.take();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn partial_socket_writes_preserve_all_frames_in_order() {
+        let (mut writer, mut reader) = tokio::io::duplex(3);
+        let mut frames = [
+            Bytes::from_static(b"first"),
+            Bytes::from_static(b"second"),
+            Bytes::from_static(b"third"),
+        ];
+        let mut received = [0; 16];
+        let (write, read) = tokio::join!(
+            write_batch(&mut writer, &mut frames),
+            reader.read_exact(&mut received),
+        );
+        write.unwrap();
+        read.unwrap();
+        assert_eq!(&received, b"firstsecondthird");
+        assert!(frames.iter().all(Bytes::is_empty));
     }
 }

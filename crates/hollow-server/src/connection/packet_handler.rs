@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
+
+use base64::prelude::*;
 use uuid::Uuid;
 
 use crate::constants;
@@ -15,37 +19,12 @@ use hollow_protocol::uuid_util;
 
 use super::client_connection::{ClientConnection, red_text};
 
-fn encode_base64(data: &[u8]) -> String {
-    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    let mut i = 0;
-    while i < data.len() {
-        let b0 = data[i];
-        let b1 = if i + 1 < data.len() { data[i + 1] } else { 0 };
-        let b2 = if i + 2 < data.len() { data[i + 2] } else { 0 };
-        let n = ((b0 as u32) << 16) | ((b1 as u32) << 8) | b2 as u32;
-        out.push(T[((n >> 18) & 63) as usize] as char);
-        out.push(T[((n >> 12) & 63) as usize] as char);
-        if i + 1 < data.len() {
-            out.push(T[((n >> 6) & 63) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if i + 2 < data.len() {
-            out.push(T[(n & 63) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        i += 3;
-    }
-    out
-}
-
 fn random_positive_int() -> i32 {
     (Uuid::new_v4().as_u128() as i32) & i32::MAX
 }
 
-pub fn handle(conn: &ClientConnection, inbound: Inbound) {
+/// Handle a packet and indicate whether the client is ready to enter Play.
+pub fn handle(conn: &ClientConnection, inbound: Inbound) -> bool {
     match inbound {
         Inbound::Handshake {
             version,
@@ -58,59 +37,58 @@ pub fn handle(conn: &ClientConnection, inbound: Inbound) {
             conn.shared
                 .send_packet_and_close(&PacketStatusPing { payload });
         }
-        Inbound::LoginStart { username, uuid } => handle_login_start(conn, username, uuid),
+        Inbound::LoginStart { username, .. } => return handle_login_start(conn, username),
         Inbound::LoginPluginResponse {
             message_id,
             success,
             data,
-        } => handle_login_plugin_response(conn, message_id, success, data),
-        Inbound::LoginAcknowledged => conn.on_login_acknowledged_received(),
-        Inbound::FinishConfiguration => conn.spawn_player(),
-        Inbound::KnownPacks => conn.on_known_packs_received(),
-        Inbound::KeepAlive { id } => handle_keep_alive(conn, id),
-        Inbound::PluginMessage { .. } => {}
-        Inbound::InteractEntity { entity_id, .. } => {
-            let ph = conn.placeholders();
-            crate::interact::npc::handle_click(conn, entity_id, &ph);
-            crate::interact::hologram::handle_click(conn, entity_id, &ph);
+        } => return handle_login_plugin_response(conn, message_id, success, data),
+        Inbound::LoginAcknowledged => {
+            if conn.shared.encode_state() != State::Configuration {
+                conn.shared.close();
+                return false;
+            }
+            conn.on_login_acknowledged_received();
         }
+        Inbound::FinishConfiguration => {
+            if !conn.shared.configuration_sent.load(Ordering::Relaxed) {
+                conn.shared.close();
+                return false;
+            }
+            return true;
+        }
+        Inbound::KnownPacks { packs } => {
+            if conn.shared.configuration_in_progress() {
+                conn.on_known_packs_received(&packs);
+            }
+        }
+        Inbound::ChatCommand { command } => crate::play::on_command(conn, &command),
+        Inbound::ChatMessage { message } => crate::play::on_chat(conn, &message),
+        Inbound::KeepAlive { id } => conn.on_keep_alive_received(id),
+        Inbound::PluginMessage { channel, data } => {
+            crate::play::on_plugin_message(conn, &channel, &data)
+        }
+        Inbound::InteractEntity { entity_id, .. } => crate::play::on_interact(conn, entity_id),
         Inbound::ClickWindow { window_id, slot } => {
-            crate::interact::menu::handle_click(conn, window_id, slot, &conn.placeholders());
+            crate::play::on_click_window(conn, window_id, slot)
         }
-        Inbound::CloseWindow { window_id } => {
-            crate::interact::menu::handle_close(conn, window_id);
-        }
-        Inbound::PlayerMove { y } => handle_move(conn, y),
-    }
-}
-
-fn handle_keep_alive(conn: &ClientConnection, id: i64) {
-    use std::sync::atomic::Ordering;
-    if id == conn.shared.last_keep_alive_id.load(Ordering::Relaxed) {
-        let sent = conn.shared.last_keep_alive_sent_ms.load(Ordering::Relaxed);
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0);
-        let ping = (now - sent).clamp(0, 60_000) as i32;
-        conn.shared.ping_ms.store(ping, Ordering::Relaxed);
-    }
-}
-
-fn handle_move(conn: &ClientConnection, y: f64) {
-    let c = &conn.server.config;
-    if c.void_teleport && y < c.min_y {
-        conn.teleport_to_spawn();
-        let raw = hollow_text::minimessage::serialize(&c.void_message);
-        if !raw.is_empty() {
-            let msg = hollow_text::parse(&conn.placeholders().apply(&raw));
-            crate::actions::send_chat(
-                conn,
-                msg,
-                crate::packets::play::chat_message::PositionLegacy::Chat,
-            );
+        Inbound::CloseWindow { window_id } => crate::play::on_close_window(conn, window_id),
+        Inbound::PlayerMove {
+            x,
+            y,
+            z,
+            yaw,
+            pitch,
+        } => crate::play::on_move(conn, x, y, z, yaw, pitch),
+        Inbound::PlayerLook { yaw, pitch } => crate::play::on_look(conn, yaw, pitch),
+        Inbound::UseItem => crate::play::on_use_item(conn),
+        Inbound::HeldItem { slot } => crate::play::on_held_item(conn, slot),
+        Inbound::PlayerDig { status } => crate::play::on_dig(conn, status),
+        Inbound::PickItemFromBlock { x, y, z } => {
+            crate::play::world::pick_item::handle(conn, x, y, z)
         }
     }
+    false
 }
 
 fn handle_handshake(
@@ -125,33 +103,77 @@ fn handle_handshake(
     match intent {
         HandshakeIntent::Status => {
             conn.update_state(State::Status);
-            log::debug(format!(
-                "Pinged from {} [{:?}]",
-                conn.shared.address(),
-                conn.version()
-            ));
         }
         HandshakeIntent::Login | HandshakeIntent::Transfer => {
             conn.update_state(State::Login);
+            if intent == HandshakeIntent::Transfer && !config.accept_transfers {
+                conn.disconnect(red_text("This server does not accept transfers"));
+                return;
+            }
 
             if !conn.version().is_supported() {
-                conn.disconnect(red_text("Unsupported client version"));
+                if config.allow_unsupported_versions {
+                    conn.update_version(Version::max());
+                } else {
+                    conn.disconnect(red_text("Unsupported client version"));
+                    return;
+                }
+            }
+
+            let socket_peer = host
+                .contains("^Floodgate^")
+                .then(|| {
+                    conn.shared
+                        .address
+                        .lock()
+                        .unwrap()
+                        .parse::<SocketAddr>()
+                        .map(|addr| addr.ip())
+                        .ok()
+                })
+                .flatten();
+            let (host, floodgate) = match forwarding::floodgate_handshake(
+                config.floodgate.as_ref(),
+                socket_peer,
+                &host,
+            ) {
+                Ok(value) => value,
+                Err(_) => {
+                    conn.disconnect(red_text("Can't verify Floodgate player info"));
+                    return;
+                }
+            };
+            if floodgate
+                .as_ref()
+                .is_some_and(|data| data.from_proxy == config.info_forwarding.is_none())
+            {
+                conn.disconnect(red_text(
+                    "Floodgate transport does not match the server forwarding mode",
+                ));
                 return;
             }
 
             if config.info_forwarding.is_legacy() {
-                let split: Vec<&str> = host.split('\0').collect();
-                if split.len() == 3 || split.len() == 4 {
-                    conn.set_address(split[1].to_string());
+                let mut split = host.split('\0').skip(1);
+                if let (Some(address), Some(uuid)) = (split.next(), split.next())
+                    && let Some(uuid) = uuid_util::from_string(uuid)
+                {
+                    let properties = split.next();
+                    if split.next().is_some() {
+                        conn.disconnect(red_text("Invalid BungeeCord handshake format"));
+                        return;
+                    }
+                    conn.set_address(address.to_string());
                     let mut profile = conn.shared.game_profile.lock().unwrap();
-                    profile.uuid = uuid_util::from_string(split[2]);
-                    if split.len() == 4 {
-                        profile.properties = forwarding::properties_from_bungee_json(split[3]);
+                    profile.uuid = Some(uuid);
+                    if let Some(json) = properties {
+                        profile.properties = forwarding::properties_from_bungee_json(json);
                     }
                 } else {
                     conn.disconnect(red_text(
                         "You've enabled player info forwarding. You need to connect with proxy",
                     ));
+                    return;
                 }
             } else if config.info_forwarding.is_bungee_guard() {
                 match forwarding::check_bungee_guard_handshake(&host, &config.info_forwarding) {
@@ -165,8 +187,22 @@ fn handle_handshake(
                     }
                     None => {
                         conn.disconnect(red_text("Invalid BungeeGuard token or handshake format"));
+                        return;
                     }
                 }
+            }
+
+            if let Some(identity) = floodgate {
+                if conn.shared.uuid().is_some_and(|uuid| uuid != identity.uuid) {
+                    conn.disconnect(red_text(
+                        "Forwarded player identity does not match Floodgate",
+                    ));
+                    return;
+                }
+                conn.set_address(identity.address.to_string());
+                let mut profile = conn.shared.game_profile.lock().unwrap();
+                profile.uuid = Some(identity.uuid);
+                profile.username = Some(identity.username);
             }
         }
         HandshakeIntent::Unknown => conn.disconnect(red_text("Invalid handshake intent!")),
@@ -197,39 +233,48 @@ fn handle_status_request(conn: &ClientConnection) {
             .config
             .favicon_png
             .as_ref()
-            .map(|png| format!("data:image/png;base64,{}", encode_base64(png))),
+            .map(|png| format!("data:image/png;base64,{}", BASE64_STANDARD.encode(png))),
     };
     conn.send_packet(&response);
 }
 
-fn handle_login_start(conn: &ClientConnection, username: String, _uuid: Option<Uuid>) {
+pub(super) fn handle_login_start(conn: &ClientConnection, username: String) -> bool {
+    if conn.shared.encode_state() != State::Login {
+        conn.shared.close();
+        return false;
+    }
+    log::trace_join(|| format!("login_start user={username} ver={:?}", conn.version()));
     let config = &conn.server.config;
 
     if config.max_players > 0 && conn.server.connections.count() as i32 >= config.max_players {
         conn.disconnect(red_text("Too many players connected"));
-        return;
+        return false;
     }
 
     if config.info_forwarding.is_modern() {
+        if *conn.shared.velocity_login_message_id.lock().unwrap() != -1 {
+            conn.shared.close();
+            return false;
+        }
         let login_id = random_positive_int();
-        let mut msg = ByteMessage::new();
-        msg.write_u8(forwarding::VELOCITY_MAX_SUPPORTED_FORWARDING_VERSION);
         let request = PacketLoginPluginRequest {
             message_id: login_id,
             channel: constants::VELOCITY_INFO_CHANNEL.to_string(),
-            data: msg.to_byte_array(),
+            data: vec![forwarding::VELOCITY_MAX_SUPPORTED_FORWARDING_VERSION],
         };
         *conn.shared.velocity_login_message_id.lock().unwrap() = login_id;
         conn.send_packet(&request);
-        return;
+        return false;
     }
 
     {
         let mut profile = conn.shared.game_profile.lock().unwrap();
-        profile.username = Some(username.clone());
-        profile.uuid = Some(uuid_util::offline_mode_uuid(&username));
+        profile
+            .uuid
+            .get_or_insert_with(|| uuid_util::offline_mode_uuid(&username));
+        profile.username.get_or_insert(username);
     }
-    conn.fire_login_success();
+    conn.fire_login_success()
 }
 
 fn handle_login_plugin_response(
@@ -237,26 +282,31 @@ fn handle_login_plugin_response(
     message_id: i32,
     success: bool,
     data: Option<Vec<u8>>,
-) {
+) -> bool {
     let config = &conn.server.config;
-    if !(config.info_forwarding.is_modern()
-        && message_id == *conn.shared.velocity_login_message_id.lock().unwrap())
+    if !config.info_forwarding.is_modern() || conn.shared.encode_state() != State::Login {
+        return false;
+    }
     {
-        return;
+        let mut pending = conn.shared.velocity_login_message_id.lock().unwrap();
+        if *pending == -1 || *pending != message_id {
+            return false;
+        }
+        *pending = -1;
     }
 
     let data = match (success, data) {
         (true, Some(d)) => d,
         _ => {
             conn.disconnect(red_text("You need to connect with Velocity"));
-            return;
+            return false;
         }
     };
 
     let mut msg = ByteMessage::from_bytes(&data);
     if !forwarding::check_velocity_key_integrity(&config.info_forwarding.secret_key, &mut msg) {
         conn.disconnect(red_text("Can't verify forwarded player info"));
-        return;
+        return false;
     }
 
     let result = (|| -> hollow_protocol::DecodeResult<(
@@ -291,16 +341,23 @@ fn handle_login_plugin_response(
         Ok(v) => v,
         Err(_) => {
             conn.disconnect(red_text("Can't verify forwarded player info"));
-            return;
+            return false;
         }
     };
 
     let max = forwarding::VELOCITY_MAX_SUPPORTED_FORWARDING_VERSION as i32;
-    if fwd_version > max {
+    if !(1..=max).contains(&fwd_version) {
         conn.disconnect(red_text(&format!(
             "Unsupported forwarding version {fwd_version}, wanted upto {max}"
         )));
-        return;
+        return false;
+    }
+
+    if conn.shared.uuid().is_some_and(|expected| expected != uuid) {
+        conn.disconnect(red_text(
+            "Forwarded player identity does not match Floodgate",
+        ));
+        return false;
     }
 
     conn.set_address(address);
@@ -310,5 +367,5 @@ fn handle_login_plugin_response(
         profile.username = Some(username);
         profile.properties = properties;
     }
-    conn.fire_login_success();
+    conn.fire_login_success()
 }

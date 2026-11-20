@@ -16,5 +16,5 @@ pub mod uuid_util;
 
 pub use byte_message::{ByteMessage, DecodeError, DecodeResult};
 pub use metadata_writer::MetadataWriter;
-pub use packet::{HandshakeIntent, Inbound, PacketOut};
+pub use packet::{HandshakeIntent, Inbound, KnownPack, PacketOut};
 pub use snapshot::PacketSnapshot;

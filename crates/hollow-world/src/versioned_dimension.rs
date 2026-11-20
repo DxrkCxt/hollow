@@ -55,7 +55,7 @@ impl VersionedDimension {
     }
 
     pub fn codec(&self, version: Version) -> &NbtCompound {
-        &self.by_protocol(version).codec
+        self.by_protocol(version).codec.as_ref()
     }
 
     pub fn default_codec(&self, version: Version) -> &NbtCompound {

@@ -3,8 +3,8 @@
 pub mod command_manager;
 pub mod commands;
 pub mod connections;
-pub mod limbo_server;
+pub mod hollow_server;
 pub mod log;
 
 pub use connections::Connections;
-pub use limbo_server::LimboServer;
+pub use hollow_server::HollowServer;

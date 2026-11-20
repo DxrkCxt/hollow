@@ -5,7 +5,7 @@ use hollow_protocol::ByteMessage;
 use hollow_protocol::packet::PacketOut;
 use hollow_protocol::registry::{PacketKind, Version};
 
-use crate::interact::items;
+use crate::packets::play::slot;
 use crate::placeholders::Placeholders;
 
 pub struct PacketWindowItems<'a> {
@@ -32,7 +32,7 @@ impl PacketOut for PacketWindowItems<'_> {
         }
         for slot in 0..size {
             if let Some(item) = self.menu.items.get(&slot) {
-                items::write_named_slot(
+                slot::write_named_slot(
                     buf,
                     version,
                     &item.material,
@@ -42,11 +42,11 @@ impl PacketOut for PacketWindowItems<'_> {
                     self.placeholders,
                 );
             } else {
-                items::write_empty_slot(buf, version);
+                slot::write_empty_slot(buf, version);
             }
         }
         if version.more_or_equal(Version::V1_17_1) {
-            items::write_empty_slot(buf, version); // carried
+            slot::write_empty_slot(buf, version); // carried
         }
     }
 

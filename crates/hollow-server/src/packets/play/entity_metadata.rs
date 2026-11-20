@@ -31,9 +31,32 @@ struct Types {
     opt_component: i32,
     component: i32,
     slot: i32,
+    float: i32,
+    vector3: i32,
+    quaternion: i32,
 }
 
 fn types(version: Version) -> Types {
+    // Vector3/Quaternion live at the end of the serializer table and shift
+    // whenever a new variant type is inserted (ViaVersion EntityDataTypes*).
+    let (float, vector3, quaternion) = if version.more_or_equal(Version::V26_1) {
+        (3, 39, 40)
+    } else if version.more_or_equal(Version::V1_21_11) {
+        (3, 35, 36)
+    } else if version.more_or_equal(Version::V1_21_9) {
+        (3, 34, 35)
+    } else if version.more_or_equal(Version::V1_21_5) {
+        (3, 33, 34)
+    } else if version.more_or_equal(Version::V1_20_5) {
+        (3, 29, 30)
+    } else if version.more_or_equal(Version::V1_19_4) {
+        (3, 26, 27)
+    } else if version.more_or_equal(Version::V1_19) {
+        (3, 0, 0)
+    } else {
+        (2, 0, 0)
+    };
+
     if version.more_or_equal(Version::V1_19) {
         Types {
             byte: 0,
@@ -42,6 +65,9 @@ fn types(version: Version) -> Types {
             opt_component: 6,
             component: 5,
             slot: 7,
+            float,
+            vector3,
+            quaternion,
         }
     } else if version.more_or_equal(Version::V1_13) {
         Types {
@@ -51,6 +77,9 @@ fn types(version: Version) -> Types {
             opt_component: 5,
             component: 4,
             slot: 6,
+            float,
+            vector3,
+            quaternion,
         }
     } else {
         Types {
@@ -60,6 +89,9 @@ fn types(version: Version) -> Types {
             opt_component: 4,
             component: 4,
             slot: 5,
+            float,
+            vector3,
+            quaternion,
         }
     }
 }
@@ -96,6 +128,26 @@ impl MetaBuf {
     pub fn varint(&mut self, index: u8, value: i32) {
         self.header(index, self.types.varint);
         self.buf.write_var_int(value);
+    }
+
+    pub fn float(&mut self, index: u8, value: f32) {
+        self.header(index, self.types.float);
+        self.buf.write_f32(value);
+    }
+
+    pub fn vector3(&mut self, index: u8, x: f32, y: f32, z: f32) {
+        self.header(index, self.types.vector3);
+        self.buf.write_f32(x);
+        self.buf.write_f32(y);
+        self.buf.write_f32(z);
+    }
+
+    pub fn quaternion(&mut self, index: u8, x: f32, y: f32, z: f32, w: f32) {
+        self.header(index, self.types.quaternion);
+        self.buf.write_f32(x);
+        self.buf.write_f32(y);
+        self.buf.write_f32(z);
+        self.buf.write_f32(w);
     }
 
     pub fn bool(&mut self, index: u8, value: bool) {
@@ -169,6 +221,7 @@ fn write_utf16(buf: &mut ByteMessage, s: &str) {
 
 /// Invisible + custom-name-visible + no-gravity bits used by holograms.
 pub const FLAG_INVISIBLE: u8 = 0x20;
+pub const FLAG_GLOWING: u8 = 0x40;
 
 pub fn armor_stand_flag_index(version: Version) -> u8 {
     if version.less(Version::V1_9) {
@@ -198,5 +251,35 @@ mod tests {
         let m = MetaBuf::new(Version::V1_8);
         let bytes = m.finish();
         assert_eq!(*bytes.last().unwrap(), 0x7F);
+    }
+
+    fn vector3_type(version: Version) -> u8 {
+        let mut m = MetaBuf::new(version);
+        m.vector3(12, 1.0, 1.0, 1.0);
+        m.finish()[1]
+    }
+
+    #[test]
+    fn vector3_serializer_ids() {
+        assert_eq!(vector3_type(Version::V1_19_4), 26);
+        assert_eq!(vector3_type(Version::V1_20), 26);
+        assert_eq!(vector3_type(Version::V1_20_5), 29);
+        assert_eq!(vector3_type(Version::V1_21_2), 29);
+        assert_eq!(vector3_type(Version::V1_21_4), 29);
+        assert_eq!(vector3_type(Version::V1_21_5), 33);
+        assert_eq!(vector3_type(Version::V1_21_7), 33);
+        assert_eq!(vector3_type(Version::V1_21_9), 34);
+        assert_eq!(vector3_type(Version::V1_21_11), 35);
+        assert_eq!(vector3_type(Version::V26_1), 39);
+        assert_eq!(vector3_type(Version::V26_2), 39);
+    }
+
+    #[test]
+    fn float_type_is_3_on_display_versions() {
+        let mut m = MetaBuf::new(Version::V1_19_4);
+        m.float(18, 0.5);
+        let bytes = m.finish();
+        assert_eq!(bytes[0], 18);
+        assert_eq!(bytes[1], 3);
     }
 }

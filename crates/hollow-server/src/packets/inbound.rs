@@ -6,7 +6,9 @@
 //! corresponding Java inbound packet class.
 
 use hollow_protocol::registry::{PacketKind, Version};
-use hollow_protocol::{ByteMessage, DecodeError, DecodeResult, HandshakeIntent, Inbound};
+use hollow_protocol::{
+    ByteMessage, DecodeError, DecodeResult, HandshakeIntent, Inbound, KnownPack,
+};
 
 const MAX_SHORT: usize = 32767; // Short.MAX_VALUE, used as plugin-message data limit
 
@@ -142,12 +144,25 @@ pub fn decode_inbound(
                     "Cannot receive known packs larger than 16 (got {size})"
                 )));
             }
+            let mut packs = Vec::with_capacity(size as usize);
             for _ in 0..size {
-                let _namespace = buf.read_string_max(256)?;
-                let _id = buf.read_string_max(256)?;
-                let _version = buf.read_string_max(256)?;
+                packs.push(KnownPack {
+                    namespace: buf.read_string_max(256)?,
+                    id: buf.read_string_max(256)?,
+                    version: buf.read_string_max(256)?,
+                });
             }
-            Ok(Inbound::KnownPacks)
+            Ok(Inbound::KnownPacks { packs })
+        }
+
+        PacketKind::ChatCommand | PacketKind::ChatCommandSigned => {
+            let command = buf.read_string_max(256)?;
+            Ok(Inbound::ChatCommand { command })
+        }
+
+        PacketKind::ChatMessage => {
+            let message = buf.read_string_max(256)?;
+            Ok(Inbound::ChatMessage { message })
         }
 
         // ------------------------------------------------------------------
@@ -222,18 +237,87 @@ pub fn decode_inbound(
             Ok(Inbound::CloseWindow { window_id })
         }
         PacketKind::PlayerPosition | PacketKind::PlayerPositionLook => {
-            if version.more_or_equal(Version::V1_21_2) {
-                // 1.21.2+: teleport id then doubles. Skip what we can.
-                let _ = buf.read_var_int();
-            }
-            let _x = buf.read_f64()?;
+            let x = buf.read_f64()?;
             let y = buf.read_f64()?;
-            Ok(Inbound::PlayerMove { y })
+            let z = buf.read_f64()?;
+            let (yaw, pitch) = if matches!(kind, PacketKind::PlayerPositionLook) {
+                (Some(buf.read_f32()?), Some(buf.read_f32()?))
+            } else {
+                (None, None)
+            };
+            Ok(Inbound::PlayerMove {
+                x,
+                y,
+                z,
+                yaw,
+                pitch,
+            })
+        }
+        PacketKind::PlayerRotation => {
+            let yaw = buf.read_f32()?;
+            let pitch = buf.read_f32()?;
+            Ok(Inbound::PlayerLook { yaw, pitch })
+        }
+        PacketKind::HeldItem => {
+            let slot = if version.less(Version::V1_9) {
+                buf.read_i16()? as i32
+            } else {
+                // Still a short on most versions; 1.21+ stays i16.
+                buf.read_i16().unwrap_or(0) as i32
+            };
+            Ok(Inbound::HeldItem {
+                slot: slot.clamp(0, 8),
+            })
+        }
+        PacketKind::UseItem | PacketKind::UseItemOn => Ok(Inbound::UseItem),
+        PacketKind::PickItemFromBlock => {
+            let position = buf.read_i64()?;
+            let _include_data = buf.read_bool()?;
+            let x = (position >> 38) as i32;
+            let y = ((position << 52) >> 52) as i32;
+            let z = ((position << 26) >> 38) as i32;
+            Ok(Inbound::PickItemFromBlock { x, y, z })
+        }
+        PacketKind::PlayerDigging => {
+            let status = if version.less(Version::V1_8) {
+                buf.read_u8()? as i32
+            } else {
+                buf.read_var_int().unwrap_or(0)
+            };
+            Ok(Inbound::PlayerDig { status })
         }
 
         // ------------------------------------------------------------------
         // Everything else is unexpected as an inbound packet.
         // ------------------------------------------------------------------
         _ => Err(DecodeError("unexpected inbound kind".into())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pick_block_reads_signed_coordinates_and_requires_include_data_flag() {
+        // x = -64, y = -11, z = 92.
+        let position = 0xffff_f000_0005_cff5_u64 as i64;
+        let mut packet = ByteMessage::new();
+        packet.write_i64(position);
+        assert!(
+            decode_inbound(PacketKind::PickItemFromBlock, &mut packet, Version::V1_21_4).is_err()
+        );
+
+        let mut packet = ByteMessage::new();
+        packet.write_i64(position);
+        packet.write_bool(true);
+        assert!(matches!(
+            decode_inbound(PacketKind::PickItemFromBlock, &mut packet, Version::V26_3).unwrap(),
+            Inbound::PickItemFromBlock {
+                x: -64,
+                y: -11,
+                z: 92
+            }
+        ));
     }
 }

@@ -1,0 +1,17 @@
+#
+# Fake-player NPC. Click runs onClick (send_server / open_menu / message / custom / close).
+# Placeholders in names and messages: {player} {online} {max} {ping} {uuid} {version}
+#
+id: play
+name: "<gradient:green:white>Play"
+x: 2.5
+y: 400.0
+z: 0.5
+yaw: 90.0
+pitch: 0.0
+# Optional signed textures (from a game profile). Without them the NPC is Steve.
+# skinValue: "..."
+# skinSignature: "..."
+onClick:
+  type: open_menu
+  menu: servers

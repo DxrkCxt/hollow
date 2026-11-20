@@ -6,8 +6,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::path::Path;
 use std::time::Duration;
 
-use hollow::configuration::{LimboConfig, Overlay, env_overlays};
-use hollow::server::{limbo_server, log};
+use hollow::configuration::{HollowConfig, Overlay, env_overlays};
+use hollow::server::{hollow_server, log};
 
 fn main() {
     let action = match cli::parse(std::env::args().collect()) {
@@ -29,7 +29,12 @@ fn main() {
         cli::Action::Run {
             config_path,
             overlays,
-        } => run(&config_path, merged(overlays)),
+        } => {
+            if let Err(error) = run(&config_path, merged(overlays)) {
+                log::error(format!("Cannot start server: {error}"));
+                std::process::exit(1);
+            }
+        }
     }
 }
 
@@ -40,40 +45,23 @@ fn merged(cli_overlays: Vec<Overlay>) -> Vec<Overlay> {
     all
 }
 
-fn run(config_path: &Path, overlays: Vec<Overlay>) {
-    let config = match LimboConfig::load_from(config_path, &overlays) {
-        Ok(config) => config,
-        Err(e) => {
-            eprintln!("Cannot start server: {e:?}");
-            return;
-        }
-    };
+fn run(config_path: &Path, overlays: Vec<Overlay>) -> Result<(), Box<dyn std::error::Error>> {
+    let config = HollowConfig::load_from(config_path, &overlays)?;
 
     let workers = config.worker_group_size.max(1) as usize;
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(workers)
         .enable_all()
-        .build()
-    {
-        Ok(rt) => rt,
-        Err(e) => {
-            eprintln!("Cannot start server: {e}");
-            return;
-        }
-    };
-
-    runtime.block_on(async {
-        if let Err(e) = limbo_server::run(config).await {
-            log::error(format!("Cannot start server: {e}"));
-        }
-    });
+        .build()?;
+    runtime.block_on(hollow_server::run(config))?;
+    Ok(())
 }
 
 /// Probe the configured bind port over TCP. Returns a process exit code: 0 if the
 /// server is accepting connections, 1 otherwise. Reads the same config/env as `run`
 /// but never writes a default settings file (safe to run against a mounted volume).
 fn healthcheck(config_path: &Path, overlays: Vec<Overlay>) -> i32 {
-    let config = match LimboConfig::load_readonly(config_path, &overlays) {
+    let config = match HollowConfig::load_readonly(config_path, &overlays) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("healthcheck: config error: {e:?}");

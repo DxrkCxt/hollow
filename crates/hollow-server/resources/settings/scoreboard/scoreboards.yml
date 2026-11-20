@@ -1,0 +1,38 @@
+#
+# All sidebar variants live in this one file. The first matching
+# display-condition wins; `compatible` is the fallback for older clients.
+#
+# Line syntax: text  |  text||right  |  text||right||score  |  text||||score
+# `||right` is the 1.20.3+ number format. Older clients use the compatible
+# board below, where values are included directly in the line text.
+#
+# Placeholders: {player} {online} {max} {ping} {uuid} {version} {group}
+# {prefix} {suffix} {weight} {date} {time}, plus TAB-style %player% / %online%.
+#
+scoreboards:
+  modern:
+    title: "<gradient:gold:red>Hollow"
+    display-condition: "%player-version-id%>=765"
+    lines:
+      - "<gray>{date}"
+      - "<gold>Online:"
+      - "* <yellow>Players<gray>:||{online}/{max}"
+      - "* <yellow>You<gray>:||{player}"
+      - ""
+      - "<gold>Personal:"
+      - "* <aqua>Rank<gray>:||{group}"
+      - "* <aqua>Ping<gray>:||{ping}ms"
+      - "* <aqua>Version<gray>:||{version}"
+
+  compatible:
+    title: "<gold>Hollow"
+    lines:
+      - "<gray>{date}"
+      - "<gold>Online:"
+      - "* <yellow>Players<gray>: <white>{online}/{max}"
+      - "* <yellow>You<gray>: <white>{player}"
+      - ""
+      - "<gold>Personal:"
+      - "* <aqua>Rank<gray>: <white>{group}"
+      - "* <aqua>Ping<gray>: <white>{ping}ms"
+      - "* <aqua>Version<gray>: <white>{version}"

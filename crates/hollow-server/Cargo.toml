@@ -2,7 +2,7 @@
 
 [package]
 name = "hollow-server"
-description = "Hollow — server runtime: packets, connection pipeline, accept loop, configuration, console commands, info forwarding"
+description = "Hollow — server runtime: packets, connection pipeline, play-state features, accept loop, configuration, console commands"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,17 +17,14 @@ publish.workspace = true
 [lints]
 workspace = true
 
-[features]
-# Real io_uring backend on Linux via tokio-uring (optional). When not enabled,
-# IO_URING transport behaves as "not available" and falls back to NIO.
-io-uring = ["hollow-data/io-uring"]
-
 [dependencies]
 hollow-protocol.workspace = true
 hollow-text.workspace = true
 hollow-data.workspace = true
 hollow-world.workspace = true
 
+aes-gcm.workspace = true
+base64.workspace = true
 bytes.workspace = true
 crab_nbt.workspace = true
 hmac.workspace = true
@@ -38,4 +35,5 @@ sha2.workspace = true
 sysinfo.workspace = true
 time.workspace = true
 tokio.workspace = true
+ureq = { version = "3.5.2", default-features = false, features = ["rustls", "json"] }
 uuid.workspace = true

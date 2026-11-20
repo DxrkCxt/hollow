@@ -3,10 +3,10 @@
 //! Tiny hand-rolled CLI parser (no external dependency, in the spirit of the rest of
 //! the project). Produces an [`Action`] for `main` to act on.
 //!
-//! Flags build [`Overlay`]s that are layered on top of `settings.yml`. Every flag also
-//! has a `HOLLOW_*` environment counterpart (see
+//! Flags build [`Overlay`]s that are layered on top of `config.yml`. Common settings
+//! also have `HOLLOW_*` environment variables (see
 //! [`hollow::configuration::env_overlays`]); precedence is CLI > env > file > defaults.
-//! The `--set <key.path>=<value>` escape hatch can override *any* settings.yml key.
+//! The `--set <key.path>=<value>` escape hatch can override *any* config.yml key.
 
 use std::path::PathBuf;
 
@@ -19,8 +19,8 @@ USAGE:
     hollow [OPTIONS]
 
 COMMON OPTIONS:
-    -c, --config <FILE>          Path to settings.yml (default: ./settings.yml; created if missing)
-        --bind <HOST:PORT>       Bind address, e.g. 0.0.0.0:25565 or [::]:25565
+    -c, --config <FILE>          Path to config.yml (default: ./config.yml; created if missing)
+        --bind <HOST:PORT>       Bind address, e.g. 0.0.0.0:25567 or [::]:25567
         --host <HOST>            Bind host/IP only ('*' = all interfaces)
     -p, --port <PORT>            Bind port only
     -m, --max-players <N>        Max players (0/-1 = unlimited)
@@ -30,7 +30,7 @@ COMMON OPTIONS:
         --forwarding <TYPE>      NONE | LEGACY | MODERN | BUNGEE_GUARD
         --forwarding-secret <S>  Velocity modern-forwarding secret ('@file' supported)
         --debug-level <0-3>      Log verbosity
-        --set <KEY=VALUE>        Override any settings.yml key (dotted), repeatable
+        --set <KEY=VALUE>        Override any config.yml key (dotted), repeatable
                                  e.g. --set traffic.maxPacketRate=800
     -h, --help                   Print help and exit
     -V, --version                Print version and exit
@@ -44,13 +44,13 @@ ENVIRONMENT (CLI takes precedence):
     HOLLOW_TITLE  HOLLOW_SUBTITLE  HOLLOW_TITLE_FADE_IN/STAY/FADE_OUT
     HOLLOW_FORWARDING[_TYPE]  HOLLOW_FORWARDING_SECRET  HOLLOW_FORWARDING_TOKENS
     HOLLOW_READ_TIMEOUT  HOLLOW_DEBUG_LEVEL  HOLLOW_LOG_PLAYERS_IP
-    HOLLOW_TRANSPORT_TYPE  HOLLOW_WORKER_THREADS
+    HOLLOW_WORKER_THREADS
     HOLLOW_TRAFFIC_ENABLE  HOLLOW_MAX_PACKET_SIZE  HOLLOW_TRAFFIC_INTERVAL
     HOLLOW_MAX_PACKET_RATE  HOLLOW_MAX_PACKET_BYTES_RATE
     *_ENABLE toggles: HOLLOW_BRAND_ENABLE, HOLLOW_BOSSBAR_ENABLE, HOLLOW_TITLE_ENABLE,
     HOLLOW_JOIN_MESSAGE_ENABLE, HOLLOW_HEADER_FOOTER_ENABLE, HOLLOW_PLAYER_LIST
 
-Precedence (highest first): CLI flags > environment > settings.yml > built-in defaults.
+Precedence (highest first): CLI flags > environment > config.yml > built-in defaults.
 Spin up many instances from one image, e.g.:
     HOLLOW_PORT=25566 hollow        # or: hollow --port 25566
 ";
@@ -192,7 +192,7 @@ pub fn parse(argv: Vec<String>) -> Result<Action, CliError> {
 
     let config_path = config
         .or_else(|| std::env::var_os("HOLLOW_CONFIG").map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("./settings.yml"));
+        .unwrap_or_else(default_config_path);
 
     if healthcheck {
         Ok(Action::Healthcheck {
@@ -204,5 +204,16 @@ pub fn parse(argv: Vec<String>) -> Result<Action, CliError> {
             config_path,
             overlays,
         })
+    }
+}
+
+/// `./config.yml`, unless only a legacy `./settings.yml` is present.
+fn default_config_path() -> PathBuf {
+    let config = PathBuf::from("./config.yml");
+    let legacy = PathBuf::from("./settings.yml");
+    if !config.exists() && legacy.exists() {
+        legacy
+    } else {
+        config
     }
 }

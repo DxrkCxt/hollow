@@ -3,7 +3,8 @@
 **/target
 
 # Runtime artifacts written when the server runs from a checkout
-# (settings.yml is generated from crates/hollow-server/resources/settings.yml).
+/config.yml
+/settings/
 /settings.yml
 *.log
 

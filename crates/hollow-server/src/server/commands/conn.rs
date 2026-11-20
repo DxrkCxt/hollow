@@ -4,9 +4,9 @@
 
 use std::sync::Arc;
 
-use crate::server::LimboServer;
+use crate::server::HollowServer;
 use crate::server::log;
 
-pub fn execute(server: &Arc<LimboServer>) {
+pub fn execute(server: &Arc<HollowServer>) {
     log::info(format!("Connections: {}", server.connections.count()));
 }

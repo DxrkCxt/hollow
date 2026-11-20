@@ -11,6 +11,14 @@ use uuid::Uuid;
 use crate::ByteMessage;
 use crate::registry::{PacketKind, Version};
 
+/// One entry of the configuration Known Packs packet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownPack {
+    pub namespace: String,
+    pub id: String,
+    pub version: String,
+}
+
 /// An outbound packet. `encode` writes only the packet body (the id is written by
 /// the encoder via `kind`).
 pub trait PacketOut: Send + Sync {
@@ -61,7 +69,15 @@ pub enum Inbound {
     },
     LoginAcknowledged,
     FinishConfiguration,
-    KnownPacks,
+    KnownPacks {
+        packs: Vec<KnownPack>,
+    },
+    ChatCommand {
+        command: String,
+    },
+    ChatMessage {
+        message: String,
+    },
     /// Inbound keep-alive (configuration or play); content is ignored by the handler.
     KeepAlive {
         id: i64,
@@ -83,6 +99,26 @@ pub enum Inbound {
         window_id: i32,
     },
     PlayerMove {
+        x: f64,
         y: f64,
+        z: f64,
+        yaw: Option<f32>,
+        pitch: Option<f32>,
+    },
+    PlayerLook {
+        yaw: f32,
+        pitch: f32,
+    },
+    UseItem,
+    PickItemFromBlock {
+        x: i32,
+        y: i32,
+        z: i32,
+    },
+    HeldItem {
+        slot: i32,
+    },
+    PlayerDig {
+        status: i32,
     },
 }

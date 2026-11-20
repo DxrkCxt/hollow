@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
-use crate::server::LimboServer;
+use crate::server::HollowServer;
 
-pub fn execute(server: &Arc<LimboServer>) {
+pub fn execute(server: &Arc<HollowServer>) {
     server.request_shutdown();
 }

@@ -17,10 +17,6 @@ publish.workspace = true
 [lints]
 workspace = true
 
-[features]
-default = []
-io-uring = ["hollow-server/io-uring"]
-
 [lib]
 name = "hollow"
 path = "src/lib.rs"

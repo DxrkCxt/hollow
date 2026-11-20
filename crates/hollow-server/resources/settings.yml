@@ -1,11 +1,20 @@
 #
 # Hollow configuration
 #
+# Menus, holograms, NPCs and scoreboards live under settings/ (written next to
+# this file on first start). Scoreboard variants share one bundle:
+#   settings/menus/*.yml
+#   settings/holograms/*.yml
+#   settings/npcs/*.yml
+#   settings/scoreboard/scoreboards.yml
+# Inline `npcs:`, `holograms:`, `menus:` and `scoreboard.scoreboards:` in this
+# file still work and are merged with those folders (file wins on the same id).
+#
 
 # Server's host address and port. Empty ip binds all interfaces.
 bind:
   ip: "0.0.0.0"
-  port: 25565
+  port: 25567
 
 # Max number of players can join to server
 # Set -1 to make it infinite
@@ -37,16 +46,107 @@ world:
   lockTime: false
   viewDistance: 2
   hardcore: false
+  # Sponge schematic v2/v3 (.schem), placed at 0,0,0. Clients from 1.13 see schematic blocks.
+  # schematic: spawn.schem
   # Teleport back to spawn if the player falls below minY
   voidTeleport: true
   minY: -64
   voidMessage: "<red>You fell. Returning to spawn."
+  # A static square border shown to clients on 1.8 and later.
+  border:
+    enable: false
+    diameter: 128.0
+    # Defaults to the spawn coordinates.
+    # centerX: 0.5
+    # centerZ: 0.5
+    warningDistance: 5
+    warningTime: 15
+  # Give a plain item when creative players pick a nearby schematic block (1.21.4+).
+  pickItems: false
+
+# In-game commands. Empty string disables. Tab-complete is sent on 1.13+.
+commands:
+  spawn: spawn
+  fly: fly
+  flySpeed: flyspeed
+  # Set to "transfer" to let players connect to other servers (1.20.5+).
+  transfer: ""
+
+# LuckPerms prefixes / weight / custom placeholders. Only HMAC-signed plugin
+# messages from the proxy are accepted — a client sending these channels is ignored.
+# LuckPerms body (channel):
+#   v1 \0 uuid \0 prefix \0 suffix \0 group \0 unix_ms \0 hex
+#   v2 \0 uuid \0 prefix \0 suffix \0 group \0 weight \0 unix_ms \0 hex
+# Custom placeholders (placeholdersChannel), also via BungeeCord Forward:
+#   v1 \0 uuid \0 unix_ms \0 key \0 value \0 key \0 value \0 hex
+# HMAC is over the body up to and including the last field's trailing NUL.
+# secret supports '@file' like infoForwarding.secret.
+luckperms:
+  enable: false
+  tabFormat: "{prefix}{player}{suffix}"
+  channel: hollow:luckperms
+  placeholdersChannel: hollow:placeholders
+  secret: ""
+  maxAgeMs: 15000
+
+# Tab-list order. Same keys as the TAB plugin, plus LUCKPERMS_WEIGHT
+# (PLACEHOLDER_HIGH_TO_LOW:%luckperms_highest_group_weight%).
+# Default order is LuckPerms weight (high first), then name A–Z.
+# Weight comes from luckperms v2 or a signed placeholder
+# luckperms_highest_group_weight / weight / priority.
+scoreboard-teams:
+  enable: true
+  case-sensitive-sorting: true
+  sorting-types:
+    - "LUCKPERMS_WEIGHT"
+    - "PLACEHOLDER_A_TO_Z:%player%"
+
+# Sidebar scoreboard. All variants are in settings/scoreboard/scoreboards.yml.
+# The first matching display-condition wins; /sb toggles visibility.
+scoreboard:
+  enable: true
+  toggleCommand: sb
+  refreshSeconds: 5
+  hiddenByDefault: false
+
+# Map unknown protocol numbers to the latest supported version. Protocol -1 already selects it.
+allowUnsupportedVersions: false
+
+# Accept clients transferred from another Minecraft server (1.20.5+).
+acceptTransfers: false
 
 player:
   entityId: 1
   flying: true
   allowFlight: true
   flyingSpeed: 0.05
+  # Limit the debug screen and hide hitbox and chunk boundary overlays (1.8+).
+  reducedDebugInfo: false
+  # Spawn other online players so they can be seen walking around.
+  seeOthers: true
+
+# ItemJoin-style items in the player inventory. slot: 0-8 hotbar, 9-35 main,
+# 36-39 armor, 40 offhand. locked keeps them from being moved or dropped.
+# onClick is the same as menus (open_menu / send_server / message / custom).
+# Right-click, inventory click, and drop all fire onClick.
+# joinItems:
+#   enable: true
+#   locked: true
+#   items:
+#     - slot: 0
+#       material: compass
+#       name: "<green>Servers"
+#       lore:
+#         - "<gray>Click to open"
+#       onClick:
+#         type: open_menu
+#         menu: servers
+#     - slot: 8
+#       material: nether_star
+#       name: "<yellow>Spawn"
+#       onClick:
+#         type: message
+#         text: "<gray>Use /spawn"
 
 # Seconds between keep-alive packets (vanilla is 15)
 keepAliveInterval: 15
@@ -56,7 +156,7 @@ compression:
   threshold: -1
   level: 6
 
-# 64x64 PNG next to settings.yml, shown in the server list
+# 64x64 PNG next to config.yml, shown in the server list
 # ping.favicon: server-icon.png
 
 actionBar:
@@ -137,7 +237,7 @@ title:
 #
 # Both `secret` and `tokens` accept the '@' prefix to load the value from an
 # external file (path is relative to the working directory). Useful when you
-# want to keep credentials out of settings.yml - e.g. Docker secrets or SOPS.
+# want to keep credentials out of config.yml - e.g. Docker secrets or SOPS.
 # Examples:
 #   secret: '@secret.txt'
 #   tokens: '@tokens.txt'        # one token per line, '#' comments allowed
@@ -165,18 +265,8 @@ logPlayersIp: true
 # 3 - Display errors, warnings, info, debug
 debugLevel: 2
 
-# Warning! Do not touch params of this block if you are not completely sure what is this!
-netty:
-  # Available transport type:
-  # - EPOLL
-  # - IO_URING
-  # - KQUEUE
-  # - NIO
-  transportType: EPOLL
-  # EventLoopGroup threads count
-  threads:
-    bossGroup: 1
-    workerGroup: 4
+# Tokio worker threads (accept + connections). 4 is a good default.
+workerThreads: 4
 
 # Options to check incoming traffic and kick potentially malicious connections.
 # Take into account that player can send many small packets, for example, just moving mouse.
@@ -199,77 +289,3 @@ traffic:
   # It is measured over the configured interval as an average bytes/sec
   # Ignored if -1.0
   maxPacketBytesRate: 2048.0
-
-# Holograms. type: auto | text_display | item_display | armor_stand
-# auto = one block, two presentations: modern (1.19.4+ display) and legacy (stands).
-# holograms:
-#   - id: welcome
-#     type: auto
-#     x: 0.5
-#     z: 0.5
-#     modern:
-#       type: text_display
-#       y: 402.8
-#       billboard: center
-#       lines:
-#         - "<gradient:blue:white>Hollow"
-#         - "<gray>Online: {online}/{max}"
-#     legacy:
-#       type: armor_stand
-#       y: 401.5
-#       small: true
-#       marker: true
-#       lines:
-#         - "&bHollow"
-#         - "&7Online: {online}"
-#   - id: star
-#     type: auto
-#     x: 0.5
-#     y: 401.2
-#     z: 0.5
-#     modern: item_display
-#     item: nether_star
-#     legacy: armor_stand
-
-# Fake-player NPCs. Click runs onClick (send_server / open_menu / message / custom / close).
-# Placeholders in names and messages: {player} {online} {max} {ping} {uuid} {version}
-# npcs:
-#   - id: play
-#     name: "<gradient:green:white>Play"
-#     x: 2.5
-#     y: 400.0
-#     z: 0.5
-#     yaw: 90.0
-#     pitch: 0.0
-#     # Optional signed textures (from a game profile). Without them the NPC is Steve.
-#     # skinValue: "..."
-#     # skinSignature: "..."
-#     onClick:
-#       type: open_menu
-#       menu: servers
-
-# Chest menus. Slot numbers are 0-based. Materials: paper, compass, grass_block, ...
-# menus:
-#   servers:
-#     title: "<blue>Servers"
-#     size: 27
-#     items:
-#       11:
-#         material: grass_block
-#         name: "<green>Survival"
-#         lore:
-#           - "<gray>Online here: {online}"
-#           - "<gray>Click to join"
-#         onClick:
-#           type: send_server
-#           server: survival
-#       15:
-#         material: book
-#         name: "<yellow>Info"
-#         lore:
-#           - "Hello {player}"
-#           - "Ping: {ping}ms"
-#         onClick:
-#           type: custom
-#           name: info
-#           data: "{player}"

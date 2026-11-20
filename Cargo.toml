@@ -27,6 +27,8 @@ hollow-world = { version = "1.0.0", path = "crates/hollow-world" }
 hollow-server = { version = "1.0.0", path = "crates/hollow-server" }
 
 # External crates
+aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc"] }
+base64 = "0.23.1"
 bytes = "1.11.1"
 crab_nbt = "0.2.11"
 flate2 = "1.1.9"
@@ -38,7 +40,7 @@ serde_norway = "0.9.42"
 sha2 = "0.11.0"
 sysinfo = "0.39.3"
 time = { version = "0.3.47", features = ["formatting", "local-offset", "macros"] }
-tokio = { version = "1.52.3", features = ["rt-multi-thread", "net", "time", "io-util", "sync", "macros", "signal"] }
+tokio = { version = "1.53.3", features = ["rt-multi-thread", "net", "time", "io-util", "sync", "macros", "signal"] }
 uuid = { version = "1.23.2", features = ["v4"] }
 
 [workspace.lints.rust]
