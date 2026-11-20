@@ -10,10 +10,11 @@ highest first:
 4. **Built-in defaults** (the template in
    [`crates/hollow-server/resources/config.yml`](../crates/hollow-server/resources/config.yml))
 
-On first start a default `config.yml` is written in the working directory
-(or at the path set by `--config` / `HOLLOW_CONFIG`), plus example files under
-`settings/menus`, `settings/holograms`, `settings/npcs`, and
-`settings/scoreboard`. `--healthcheck` never writes those files.
+If the config file is missing, Hollow creates it in the working directory or
+at the path set by `--config` / `HOLLOW_CONFIG`. A fresh configuration directory
+gets example files under `settings/menus`, `settings/holograms`, `settings/npcs`,
+and `settings/scoreboard`. An existing `config.yml` or legacy `settings.yml`
+uses the feature files you already have. `--healthcheck` never writes files.
 
 ## CLI
 

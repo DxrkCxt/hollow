@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io;
 use std::path::Path;
 
 use hollow_data::{Hologram, Menu, Npc, Scoreboard, ScoreboardSettings};
@@ -17,7 +18,7 @@ const DEFAULT_NPC: &str = include_str!("../../resources/settings/npcs/play.yml")
 const DEFAULT_SCOREBOARDS: &str =
     include_str!("../../resources/settings/scoreboard/scoreboards.yml");
 
-pub fn write_default_settings_tree(root: &Path) {
+pub(super) fn write_default_settings_tree(root: &Path) -> io::Result<()> {
     let pairs = [
         ("settings/menus/servers.yml", DEFAULT_MENU),
         ("settings/holograms/welcome.yml", DEFAULT_HOLOGRAM),
@@ -26,28 +27,18 @@ pub fn write_default_settings_tree(root: &Path) {
     ];
     for (rel, body) in pairs {
         let path = root.join(rel);
-        if path.exists() {
-            continue;
-        }
         if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
+            fs::create_dir_all(parent)?;
         }
-        let _ = fs::write(&path, body);
+        fs::write(path, body)?;
     }
+    Ok(())
 }
 
-pub fn settings_tree_missing(root: &Path) -> bool {
-    let settings = root.join("settings");
-    !settings.join("menus").is_dir()
-        && !settings.join("holograms").is_dir()
-        && !settings.join("npcs").is_dir()
-        && !settings.join("scoreboard").is_dir()
-}
-
-pub fn merge_npcs(inline: Vec<Npc>, root: &Path) -> Vec<Npc> {
+pub fn merge_npcs(inline: Vec<Npc>, settings: Option<&Path>) -> Vec<Npc> {
     let mut next_id = inline.iter().map(|n| n.entity_id).max().unwrap_or(1000) + 1;
     let mut by_id: HashMap<String, Npc> = inline.into_iter().map(|n| (n.id.clone(), n)).collect();
-    for (stem, value) in load_yaml_dir(&root.join("settings/npcs")) {
+    for (stem, value) in load_yaml_dir(settings, "npcs") {
         for node in feature_docs(&value, "npcs") {
             if let Some(npc) = parse_npc_node(node, &stem, &mut next_id) {
                 by_id.insert(npc.id.clone(), npc);
@@ -59,11 +50,11 @@ pub fn merge_npcs(inline: Vec<Npc>, root: &Path) -> Vec<Npc> {
     out
 }
 
-pub fn merge_holograms(inline: Vec<Hologram>, root: &Path) -> Vec<Hologram> {
+pub fn merge_holograms(inline: Vec<Hologram>, settings: Option<&Path>) -> Vec<Hologram> {
     let mut next_id = inline.iter().map(|h| h.entity_id).max().unwrap_or(2000) + 1;
     let mut by_id: HashMap<String, Hologram> =
         inline.into_iter().map(|h| (h.id.clone(), h)).collect();
-    for (stem, value) in load_yaml_dir(&root.join("settings/holograms")) {
+    for (stem, value) in load_yaml_dir(settings, "holograms") {
         for node in feature_docs(&value, "holograms") {
             if let Some(h) = parse_hologram_node(node, &stem, &mut next_id) {
                 by_id.insert(h.id.clone(), h);
@@ -75,8 +66,11 @@ pub fn merge_holograms(inline: Vec<Hologram>, root: &Path) -> Vec<Hologram> {
     out
 }
 
-pub fn merge_menus(mut menus: HashMap<String, Menu>, root: &Path) -> HashMap<String, Menu> {
-    for (stem, value) in load_yaml_dir(&root.join("settings/menus")) {
+pub fn merge_menus(
+    mut menus: HashMap<String, Menu>,
+    settings: Option<&Path>,
+) -> HashMap<String, Menu> {
+    for (stem, value) in load_yaml_dir(settings, "menus") {
         if let Some(map) = nav(&value, &["menus"]).and_then(|v| v.as_mapping()) {
             for (k, node) in map {
                 let Some(id) = k.as_str() else { continue };
@@ -91,7 +85,10 @@ pub fn merge_menus(mut menus: HashMap<String, Menu>, root: &Path) -> HashMap<Str
     menus
 }
 
-pub fn parse_scoreboard_settings(conf: &serde_norway::Value, root: &Path) -> ScoreboardSettings {
+pub fn parse_scoreboard_settings(
+    conf: &serde_norway::Value,
+    settings: Option<&Path>,
+) -> ScoreboardSettings {
     let node = nav(conf, &["scoreboard"]);
     let enable = node
         .map(|n| get_bool(n, &["enable"], get_bool(n, &["enabled"], true)))
@@ -138,7 +135,7 @@ pub fn parse_scoreboard_settings(conf: &serde_norway::Value, root: &Path) -> Sco
         }
     }
 
-    for (stem, value) in load_yaml_dir(&root.join("settings/scoreboard")) {
+    for (stem, value) in load_yaml_dir(settings, "scoreboard") {
         if let Some(map) = nav(&value, &["scoreboards"]).and_then(|v| v.as_mapping()) {
             for (k, board) in map {
                 let Some(id) = k.as_str() else { continue };
@@ -182,8 +179,11 @@ fn feature_docs<'a>(
     Vec::new()
 }
 
-fn load_yaml_dir(dir: &Path) -> Vec<(String, serde_norway::Value)> {
-    let Ok(rd) = fs::read_dir(dir) else {
+fn load_yaml_dir(settings: Option<&Path>, feature: &str) -> Vec<(String, serde_norway::Value)> {
+    let Some(settings) = settings else {
+        return Vec::new();
+    };
+    let Ok(rd) = fs::read_dir(settings.join(feature)) else {
         return Vec::new();
     };
     let mut entries: Vec<_> = rd.filter_map(|e| e.ok()).collect();
@@ -233,7 +233,7 @@ mod tests {
             std::process::id()
         ));
 
-        write_default_settings_tree(&root);
+        write_default_settings_tree(&root).unwrap();
 
         let scoreboard_dir = root.join("settings/scoreboard");
         let files: Vec<_> = fs::read_dir(&scoreboard_dir)
@@ -245,7 +245,7 @@ mod tests {
         assert_eq!(files[0].file_name().to_string_lossy(), "scoreboards.yml");
 
         let empty: serde_norway::Value = serde_norway::from_str("{}").unwrap();
-        let settings = parse_scoreboard_settings(&empty, &root);
+        let settings = parse_scoreboard_settings(&empty, Some(&root.join("settings")));
         let ids: Vec<_> = settings
             .boards
             .iter()
@@ -276,9 +276,7 @@ scoreboard:
         - "B||{online}"
 "#;
         let c: serde_norway::Value = serde_norway::from_str(yaml).unwrap();
-        let tmp = std::env::temp_dir().join("hollow-sb-test-empty");
-        let _ = fs::create_dir_all(&tmp);
-        let s = parse_scoreboard_settings(&c, &tmp);
+        let s = parse_scoreboard_settings(&c, None);
         assert!(s.enable);
         assert_eq!(s.toggle_command, "board");
         assert_eq!(s.boards.len(), 1);

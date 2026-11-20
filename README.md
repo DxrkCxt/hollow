@@ -36,10 +36,10 @@ cargo build --release --bin hollow
 ./target/release/hollow --bind 0.0.0.0:25567
 ```
 
-Requires Rust **1.96** (`rust-toolchain.toml` pins it). On first start a
-default `config.yml` plus `settings/{menus,holograms,npcs,scoreboard}/`
-examples are written beside it. Edit those files or override main config
-values with CLI flags, `--set`, or supported environment variables.
+Requires Rust **1.96** (`rust-toolchain.toml` pins it). A fresh installation
+creates `config.yml` and example files under
+`settings/{menus,holograms,npcs,scoreboard}/`. Edit those files or override
+main config values with CLI flags, `--set`, or supported environment variables.
 
 ```sh
 hollow --bind 0.0.0.0:25567 --max-players 0 --motd "<rainbow>lobby"

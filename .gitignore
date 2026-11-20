@@ -3,6 +3,7 @@
 **/target
 
 # Runtime artifacts written when the server runs from a checkout
+/.hollow-init/
 /config.yml
 /settings/
 /settings.yml

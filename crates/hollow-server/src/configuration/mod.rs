@@ -2,6 +2,7 @@
 
 //! YAML configuration: load, overlays, and typed `config.yml`.
 
+mod bootstrap;
 mod error;
 mod features;
 mod floodgate;

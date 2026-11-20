@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
@@ -19,11 +20,9 @@ use hollow_data::{
 use hollow_text::Component;
 use hollow_world::DimensionType;
 
+use super::bootstrap;
 use super::error::ConfigError;
-use super::features::{
-    merge_holograms, merge_menus, merge_npcs, parse_scoreboard_settings, settings_tree_missing,
-    write_default_settings_tree,
-};
+use super::features::{merge_holograms, merge_menus, merge_npcs, parse_scoreboard_settings};
 use super::floodgate::{FloodgateSettings, parse_floodgate};
 use super::overlay::Overlay;
 use super::settings::{
@@ -85,8 +84,8 @@ impl HollowConfig {
     /// Load configuration from an explicit settings file, then apply `overlays`.
     ///
     /// The file's parent directory is the root for relative paths and `@file` references. If
-    /// the file does not exist the embedded default is written first (mirroring
-    /// `HollowConfig.getReader()`). Overlays are applied to the parsed YAML *before* the
+    /// the file does not exist, write the embedded default and seed examples if there is
+    /// no settings directory. Overlays are applied to the parsed YAML *before* the
     /// typed config is built, so they pass through the same parsing/validation as the
     /// file (components, forwarding secrets, numeric ranges, …).
     pub fn load_from(
@@ -110,18 +109,17 @@ impl HollowConfig {
         overlays: &[Overlay],
         create_if_missing: bool,
     ) -> Result<HollowConfig, ConfigError> {
-        let text = if config_path.exists() {
-            fs::read_to_string(config_path)?
-        } else {
-            if create_if_missing {
-                if let Some(parent) = config_path.parent()
-                    && !parent.as_os_str().is_empty()
-                {
-                    fs::create_dir_all(parent)?;
-                }
-                fs::write(config_path, DEFAULT_SETTINGS)?;
+        let root = config_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let text = match fs::read_to_string(config_path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == ErrorKind::NotFound && create_if_missing => {
+                bootstrap::initialize(config_path, root, DEFAULT_SETTINGS)?
             }
-            DEFAULT_SETTINGS.to_string()
+            Err(error) if error.kind() == ErrorKind::NotFound => DEFAULT_SETTINGS.to_owned(),
+            Err(error) => return Err(error.into()),
         };
 
         let mut conf: serde_norway::Value = serde_norway::from_str(&text)?;
@@ -129,13 +127,6 @@ impl HollowConfig {
             overlay.apply(&mut conf);
         }
 
-        let root = config_path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        if create_if_missing && settings_tree_missing(root) {
-            write_default_settings_tree(root);
-        }
         parse_config(&conf, root)
     }
 }
@@ -522,9 +513,12 @@ fn parse_config(conf: &serde_norway::Value, root: &Path) -> Result<HollowConfig,
     let compression_level = get_i32(conf, &["compression", "level"], 6).clamp(0, 9) as u32;
     let favicon_png = load_favicon(conf, root);
     let entity_id = get_i32(conf, &["player", "entityId"], 1).max(1);
-    let npcs = merge_npcs(parse_npcs(conf), root);
-    let holograms = merge_holograms(parse_holograms(conf), root);
-    let menus = merge_menus(parse_menus(conf), root);
+    // A read-only load may run while another process publishes the defaults.
+    let settings_dir = root.join("settings");
+    let settings = settings_dir.is_dir().then_some(settings_dir.as_path());
+    let npcs = merge_npcs(parse_npcs(conf), settings);
+    let holograms = merge_holograms(parse_holograms(conf), settings);
+    let menus = merge_menus(parse_menus(conf), settings);
     let allow_unsupported_versions = get_bool(conf, &["allowUnsupportedVersions"], false)
         || get_bool(conf, &["connection", "allowUnsupportedVersions"], false);
     let accept_transfers = get_bool(conf, &["acceptTransfers"], false);
@@ -552,7 +546,7 @@ fn parse_config(conf: &serde_norway::Value, root: &Path) -> Result<HollowConfig,
     };
     let luckperms = parse_luckperms(conf, root)?;
     let scoreboard_teams = parse_scoreboard_teams(conf);
-    let scoreboard = parse_scoreboard_settings(conf, root);
+    let scoreboard = parse_scoreboard_settings(conf, settings);
     let see_others = get_bool(conf, &["player", "seeOthers"], true);
     let reduced_debug_info = get_bool(conf, &["player", "reducedDebugInfo"], false);
     let join_items = parse_join_items(conf);
@@ -779,8 +773,136 @@ mod tests {
     use super::*;
     use serde_norway;
 
+    struct TestConfigDir(PathBuf);
+
+    impl TestConfigDir {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("hollow-config-{}", uuid::Uuid::new_v4()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestConfigDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     fn default_conf() -> serde_norway::Value {
         serde_norway::from_str(DEFAULT_SETTINGS).expect("default settings must parse")
+    }
+
+    #[test]
+    fn existing_config_keeps_inline_features_without_seeding_examples() {
+        for filename in ["settings.yml", "custom.yml"] {
+            let root = TestConfigDir::new();
+            let config_path = root.0.join(filename);
+            fs::write(
+                &config_path,
+                "infoForwarding: { type: NONE }\nbossBar: { enable: false }\nmenus:\n  servers:\n    title: My servers\n",
+            )
+            .unwrap();
+
+            let config = HollowConfig::load_from(&config_path, &[]).unwrap();
+
+            assert_eq!(config.menus["servers"].title, "My servers");
+            assert!(!root.0.join("settings").exists());
+        }
+    }
+
+    #[test]
+    fn first_start_preserves_an_operator_owned_settings_directory() {
+        let root = TestConfigDir::new();
+        let settings = root.0.join("settings");
+        fs::create_dir(&settings).unwrap();
+
+        let config = HollowConfig::load(&root.0).unwrap();
+
+        assert!(root.0.join("config.yml").is_file());
+        assert!(config.menus.is_empty());
+        assert!(fs::read_dir(&settings).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn explicit_config_named_settings_takes_precedence_over_examples() {
+        let root = TestConfigDir::new();
+        let path = root.0.join("settings");
+
+        let config = HollowConfig::load_from(&path, &[]).unwrap();
+
+        assert!(path.is_file());
+        assert_eq!(config.address.port(), 25567);
+        assert!(config.menus.is_empty());
+    }
+
+    #[test]
+    fn concurrent_first_loads_see_only_complete_default_settings() {
+        let root = TestConfigDir::new();
+        let config_path = root.0.join("config.yml");
+        let ready = std::sync::Barrier::new(16);
+        std::thread::scope(|scope| {
+            let loads: Vec<_> = (0..16)
+                .map(|index| {
+                    let (ready, config_path) = (&ready, &config_path);
+                    scope.spawn(move || {
+                        let readonly = index % 2 == 0;
+                        ready.wait();
+                        let config = if readonly {
+                            HollowConfig::load_readonly(config_path, &[])
+                        } else {
+                            HollowConfig::load_from(config_path, &[])
+                        }
+                        .unwrap();
+                        (readonly, config)
+                    })
+                })
+                .collect();
+
+            for load in loads {
+                let (readonly, config) = load.join().unwrap();
+                if readonly && config.menus.is_empty() {
+                    assert!(config.npcs.is_empty());
+                    assert!(config.holograms.is_empty());
+                    assert!(config.scoreboard.boards.is_empty());
+                    continue;
+                }
+                assert!(config.menus.contains_key("servers"));
+                assert_eq!(config.npcs[0].id, "play");
+                assert_eq!(config.holograms[0].id, "welcome");
+                assert_eq!(config.scoreboard.boards.len(), 2);
+            }
+        });
+    }
+
+    #[test]
+    fn first_load_recovers_from_interrupted_staging() {
+        let root = TestConfigDir::new();
+        let staging = root.0.join(".hollow-init");
+        fs::create_dir_all(staging.join("settings/menus")).unwrap();
+        fs::write(staging.join("config.yml"), "bind: [").unwrap();
+        fs::write(
+            staging.join("settings/menus/servers.yml"),
+            "title: Interrupted example",
+        )
+        .unwrap();
+
+        let config = HollowConfig::load(&root.0).unwrap();
+
+        assert_eq!(config.menus["servers"].title, "<blue>Servers");
+        assert_eq!(config.scoreboard.boards.len(), 2);
+        assert_eq!(config.address.port(), 25567);
+    }
+
+    #[test]
+    fn readonly_load_leaves_a_missing_config_and_settings_untouched() {
+        let root = TestConfigDir::new();
+        let config_path = root.0.join("config.yml");
+
+        let config = HollowConfig::load_readonly(&config_path, &[]).unwrap();
+
+        assert_eq!(config.address.port(), 25567);
+        assert!(fs::read_dir(&root.0).unwrap().next().is_none());
     }
 
     #[test]
