@@ -15,6 +15,8 @@ pub mod world;
 
 use std::sync::atomic::Ordering;
 
+use hollow_protocol::packet::WindowSlotAction;
+
 use crate::connection::ClientConnection;
 use crate::server::log;
 
@@ -109,6 +111,16 @@ pub fn on_interact(conn: &ClientConnection, entity_id: i32) {
 pub fn on_click_window(conn: &ClientConnection, window_id: i32, slot: i16) {
     let menu_size = world::menu::handle_click(conn, window_id, slot);
     world::join_items::handle_inv_click(conn, window_id, slot, menu_size);
+}
+
+pub(crate) fn on_change_window_slots(
+    conn: &ClientConnection,
+    window_id: i32,
+    slot: i16,
+    action: WindowSlotAction,
+) {
+    let menu_size = world::menu::handle_click(conn, window_id, slot);
+    world::join_items::handle_inv_action(conn, window_id, slot, menu_size, Some(action));
 }
 
 pub fn on_close_window(conn: &ClientConnection, window_id: i32) {

@@ -45,6 +45,13 @@ pub(crate) fn handle(conn: &ClientConnection, x: i32, y: i32, z: i32) {
         return;
     }
     if let Some(item_id) = item_for_block(schematic.block_at(x, y, z), conn.version()) {
+        if cfg.join_items.enable && cfg.join_items.locked && !cfg.join_items.items.is_empty() {
+            conn.shared
+                .picked_hotbar
+                .lock()
+                .unwrap()
+                .get_or_insert_with(|| Box::new([0; 9]))[slot as usize] = item_id;
+        }
         conn.send_packet(&PacketSetPlayerInventory { slot, item_id });
     }
 }

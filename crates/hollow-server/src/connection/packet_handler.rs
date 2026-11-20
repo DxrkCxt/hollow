@@ -72,6 +72,11 @@ pub fn handle(conn: &ClientConnection, inbound: Inbound) -> bool {
         Inbound::ClickWindow { window_id, slot } => {
             crate::play::on_click_window(conn, window_id, slot)
         }
+        Inbound::ChangeWindowSlots {
+            window_id,
+            slot,
+            action,
+        } => crate::play::on_change_window_slots(conn, window_id, slot, action),
         Inbound::CloseWindow { window_id } => crate::play::on_close_window(conn, window_id),
         Inbound::PlayerMove {
             x,

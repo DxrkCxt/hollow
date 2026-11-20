@@ -4,6 +4,8 @@ use hollow_protocol::ByteMessage;
 use hollow_protocol::packet::PacketOut;
 use hollow_protocol::registry::{PacketKind, Version};
 
+use crate::packets::play::slot;
+
 pub struct PacketSetPlayerInventory {
     pub slot: i32,
     pub item_id: i32,
@@ -12,10 +14,7 @@ pub struct PacketSetPlayerInventory {
 impl PacketOut for PacketSetPlayerInventory {
     fn encode(&self, buf: &mut ByteMessage, _version: Version) {
         buf.write_var_int(self.slot);
-        buf.write_var_int(1); // stack count
-        buf.write_var_int(self.item_id);
-        buf.write_var_int(0); // added components
-        buf.write_var_int(0); // removed components
+        slot::write_plain_slot(buf, self.item_id);
     }
 
     fn kind(&self) -> PacketKind {

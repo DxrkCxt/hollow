@@ -1293,11 +1293,13 @@ impl Registry {
                 WindowItems,
                 &[
                     m(0x30, V1_7_2, V1_8),
-                    m(0x14, V1_9, V1_13_2),
+                    m(0x14, V1_9, V1_12_2),
+                    m(0x15, V1_13, V1_13_2),
                     m(0x14, V1_14, V1_14_4),
                     m(0x15, V1_15, V1_15_2),
                     m(0x14, V1_16, V1_16_1),
-                    m(0x13, V1_16_2, V1_18_2),
+                    m(0x13, V1_16_2, V1_16_4),
+                    m(0x14, V1_17, V1_18_2),
                     m(0x11, V1_19, V1_19_1),
                     m(0x10, V1_19_3, V1_19_3),
                     m(0x12, V1_19_4, V1_20),
@@ -1416,13 +1418,15 @@ impl Registry {
                 SetSlot,
                 &[
                     m(0x2F, V1_7_2, V1_8),
-                    m(0x16, V1_9, V1_13_2),
-                    m(0x17, V1_14, V1_14_4),
-                    m(0x18, V1_15, V1_15_2),
-                    m(0x17, V1_16, V1_16_1),
-                    m(0x16, V1_16_2, V1_18_2),
+                    m(0x16, V1_9, V1_12_2),
+                    m(0x17, V1_13, V1_13_2),
+                    m(0x16, V1_14, V1_14_4),
+                    m(0x17, V1_15, V1_15_2),
+                    m(0x16, V1_16, V1_16_1),
+                    m(0x15, V1_16_2, V1_16_4),
+                    m(0x16, V1_17, V1_18_2),
                     m(0x13, V1_19, V1_19_1),
-                    m(0x14, V1_19_3, V1_19_3),
+                    m(0x12, V1_19_3, V1_19_3),
                     m(0x14, V1_19_4, V1_20),
                     m(0x15, V1_20_2, V1_21_4),
                     m(0x14, V1_21_5, max),
@@ -1453,6 +1457,34 @@ mod tests {
             .server_registry(State::Handshaking, Version::V1_8)
             .unwrap();
         assert_eq!(r.get_kind(0x00), Some(PacketKind::Handshake));
+    }
+
+    #[test]
+    fn inventory_updates_use_versioned_packet_ids() {
+        for (version, contents, slot) in [
+            (Version::V1_8, 0x30, 0x2F),
+            (Version::V1_13_2, 0x15, 0x17),
+            (Version::V1_14_4, 0x14, 0x16),
+            (Version::V1_15_2, 0x15, 0x17),
+            (Version::V1_16_1, 0x14, 0x16),
+            (Version::V1_16_2, 0x13, 0x15),
+            (Version::V1_17_1, 0x14, 0x16),
+            (Version::V1_19_3, 0x10, 0x12),
+            (Version::V1_21_4, 0x13, 0x15),
+            (Version::V26_3, 0x12, 0x14),
+        ] {
+            let packets = registry().client_registry(State::Play, version).unwrap();
+            assert_eq!(
+                packets.get_id(PacketKind::WindowItems),
+                Some(contents),
+                "{version:?}"
+            );
+            assert_eq!(
+                packets.get_id(PacketKind::SetSlot),
+                Some(slot),
+                "{version:?}"
+            );
+        }
     }
 
     #[test]

@@ -36,20 +36,32 @@ pub fn write_named_slot(
         write_structured_slot(buf, version, id, count as i32, name, lore, ph);
         return;
     }
-    buf.write_bool(true);
-    buf.write_var_int(id);
+    if version.less(Version::V1_13_2) {
+        buf.write_i16(id as i16);
+    } else {
+        buf.write_bool(true);
+        buf.write_var_int(id);
+    }
     buf.write_i8(count);
     write_display_nbt(buf, version, name, lore, ph);
 }
 
 pub fn write_empty_slot(buf: &mut ByteMessage, version: Version) {
-    if version.less(Version::V1_13) {
+    if version.less(Version::V1_13_2) {
         buf.write_i16(-1);
     } else if version.more_or_equal(Version::V1_20_5) {
         buf.write_var_int(0);
     } else {
         buf.write_bool(false);
     }
+}
+
+/// One 1.20.5+ item with its default components.
+pub(crate) fn write_plain_slot(buf: &mut ByteMessage, item_id: i32) {
+    buf.write_var_int(1);
+    buf.write_var_int(item_id);
+    buf.write_var_int(0); // added components
+    buf.write_var_int(0); // removed components
 }
 
 /// `custom_name` and `lore` protocol IDs in `minecraft:data_component_type`.
@@ -153,6 +165,23 @@ mod tests {
         write_empty_slot(&mut buf, Version::V1_8);
         let mut r = ByteMessage::from_bytes(&buf.to_byte_array());
         assert_eq!(r.read_i16().unwrap(), -1);
+    }
+
+    #[test]
+    fn early_flattened_slots_use_short_ids_without_damage() {
+        let mut buf = ByteMessage::new();
+        write_empty_slot(&mut buf, Version::V1_13_1);
+        assert_eq!(buf.as_read_slice(), &[0xFF, 0xFF]);
+
+        let mut buf = ByteMessage::new();
+        write_named_slot(&mut buf, Version::V1_13, "stone", 4, "", &[], &empty_ph());
+        assert_eq!(buf.read_i16().unwrap(), 1, "flattened stone ID");
+        assert_eq!(buf.read_u8().unwrap(), 4, "stack count");
+        assert_eq!(
+            buf.read_u8().unwrap(),
+            10,
+            "NBT compound, with no damage field"
+        );
     }
 
     #[test]

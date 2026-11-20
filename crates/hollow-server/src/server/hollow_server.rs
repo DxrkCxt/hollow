@@ -211,7 +211,8 @@ mod tests {
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
 
-    use hollow_data::Scoreboard;
+    use crab_nbt::{Nbt, NbtCompound, NbtTag};
+    use hollow_data::{ClickAction, JoinItem, Menu, Scoreboard};
     use hollow_protocol::ByteMessage;
     use hollow_protocol::registry::{PacketKind, State, Version, registry};
     use tokio::sync::{Notify, Semaphore, watch};
@@ -290,12 +291,203 @@ mod tests {
                 PlayerPose::new(0.5, 64.0, 0.5, 0.0, 0.0),
             )),
             held_hotbar: AtomicI32::new(0),
+            picked_hotbar: Mutex::new(None),
             scoreboard: Mutex::new(scoreboard::SidebarState::default()),
             configuration_sent: AtomicBool::new(false),
             configuration_finishing: AtomicBool::new(false),
             play_ready: AtomicBool::new(false),
         });
         ClientConnection { shared, server }
+    }
+
+    #[test]
+    fn dropping_an_unlocked_join_item_does_not_restore_it() {
+        let mut config = test_config();
+        config.join_items.enable = true;
+        config.join_items.locked = false;
+        config.join_items.items = vec![compass_join_item()];
+        let connection = test_connection(config);
+
+        crate::play::on_dig(&connection, 4);
+
+        assert!(connection.shared.outbound.try_recv().is_none());
+    }
+
+    #[test]
+    fn using_an_unrelated_item_does_not_resend_the_inventory() {
+        let mut config = test_config();
+        config.join_items.enable = true;
+        config.join_items.locked = true;
+        config.join_items.items = vec![compass_join_item()];
+        let connection = test_connection(config);
+        crate::play::on_held_item(&connection, 1);
+
+        crate::play::on_use_item(&connection);
+
+        assert!(connection.shared.outbound.try_recv().is_none());
+    }
+
+    #[test]
+    fn locked_menu_click_preserves_a_picked_block_until_it_is_dropped() {
+        let path = std::env::temp_dir().join(format!("hollow-pick-test-{}.schem", Uuid::new_v4()));
+        let schematic = Nbt {
+            name: "Schematic".into(),
+            root_tag: NbtCompound {
+                child_tags: vec![
+                    ("Width".into(), NbtTag::Short(1)),
+                    ("Height".into(), NbtTag::Short(1)),
+                    ("Length".into(), NbtTag::Short(1)),
+                    (
+                        "Palette".into(),
+                        NbtTag::Compound(NbtCompound {
+                            child_tags: vec![("minecraft:oak_log".into(), NbtTag::Int(0))],
+                        }),
+                    ),
+                    (
+                        "BlockData".into(),
+                        NbtTag::ByteArray(bytes::Bytes::from_static(&[0])),
+                    ),
+                ],
+            },
+        };
+        std::fs::write(&path, schematic.write()).unwrap();
+        let mut config = test_config();
+        config.world.schematic_path = Some(path.clone());
+        config.world.pick_items = true;
+        config.player.game_mode = 1;
+        config.join_items.enable = true;
+        config.join_items.locked = true;
+        let mut join_item = compass_join_item();
+        join_item.name.clear();
+        config.join_items.items = vec![join_item];
+        config.menus.insert(
+            "menu".into(),
+            Menu {
+                id: "menu".into(),
+                title: "Test".into(),
+                size: 9,
+                items: Default::default(),
+            },
+        );
+        let connection = test_connection(config);
+        std::fs::remove_file(path).unwrap();
+        connection.update_version(Version::V26_3);
+        *connection.shared.visible_pose.lock().unwrap() =
+            crate::play::world::visibility::VisiblePose::new(PlayerPose::new(
+                0.5, 0.0, 0.5, 0.0, 0.0,
+            ));
+        crate::play::on_held_item(&connection, 1);
+        crate::play::world::pick_item::handle(&connection, 0, 0, 0);
+        let mut pick = next_inventory_packet(&connection, 0x6E);
+        assert_eq!(pick.read_var_int().unwrap(), 1, "picked hotbar slot");
+        assert_eq!(pick.read_var_int().unwrap(), 1, "picked stack count");
+        let picked_id = pick.read_var_int().unwrap();
+        assert_eq!(
+            Some(picked_id),
+            hollow_world::known_item_id("oak_log", Version::V26_3)
+        );
+
+        crate::play::world::menu::open(&connection, "menu", &connection.placeholders());
+        connection.shared.outbound.try_recv().unwrap(); // open screen
+        connection.shared.outbound.try_recv().unwrap(); // menu contents
+        crate::play::on_click_window(&connection, 1, 36);
+        let mut menu = next_inventory_packet(&connection, 0x12);
+        assert_eq!(menu.read_var_int().unwrap(), 1, "active chest menu");
+        menu.read_var_int().unwrap(); // state id
+        assert_eq!(menu.read_var_int().unwrap(), 9, "chest slot count");
+        assert_eq!(menu.read_bytes(9).unwrap(), vec![0; 9]);
+        assert_eq!(
+            menu.read_var_int().unwrap(),
+            0,
+            "active cursor must be empty"
+        );
+        let mut player = player_inventory_after_join_slot(&connection);
+        assert_eq!(player.read_var_int().unwrap(), 1, "picked stack count");
+        assert_eq!(player.read_var_int().unwrap(), picked_id, "picked stack ID");
+
+        crate::play::on_click_window(&connection, 1, 37);
+        next_inventory_packet(&connection, 0x12); // menu contents and empty cursor
+        let mut player = player_inventory_after_join_slot(&connection);
+        assert_eq!(
+            player.read_var_int().unwrap(),
+            1,
+            "picked stack cannot move to the cursor"
+        );
+        assert_eq!(player.read_var_int().unwrap(), picked_id);
+
+        crate::play::on_close_window(&connection, 1);
+        crate::play::on_dig(&connection, 4);
+        assert!(connection.shared.outbound.try_recv().is_none());
+        crate::play::on_click_window(&connection, 0, 36);
+        let mut player = player_inventory_after_join_slot(&connection);
+        assert_eq!(
+            player.read_var_int().unwrap(),
+            0,
+            "dropped stack must stay gone"
+        );
+
+        crate::play::world::pick_item::handle(&connection, 0, 0, 0);
+        next_inventory_packet(&connection, 0x6E);
+        crate::play::world::menu::open(&connection, "menu", &connection.placeholders());
+        connection.shared.outbound.try_recv().unwrap(); // open screen
+        connection.shared.outbound.try_recv().unwrap(); // menu contents
+
+        let mut throw = ByteMessage::new();
+        throw.write_var_int(1); // window
+        throw.write_var_int(1); // state
+        throw.write_i16(37); // second hotbar slot under a 9-slot menu
+        throw.write_i8(0); // throw one
+        throw.write_var_int(4); // click mode THROW
+        let inbound =
+            crate::packets::decode_inbound(PacketKind::ClickWindow, &mut throw, Version::V26_3)
+                .unwrap();
+        crate::connection::packet_handler::handle(&connection, inbound);
+
+        next_inventory_packet(&connection, 0x12); // menu contents
+        assert!(connection.shared.outbound.try_recv().is_none());
+        crate::play::on_click_window(&connection, 1, 36);
+        next_inventory_packet(&connection, 0x12); // menu contents
+        let mut player = player_inventory_after_join_slot(&connection);
+        assert_eq!(
+            player.read_var_int().unwrap(),
+            0,
+            "Q in a chest must also discard the picked item"
+        );
+    }
+
+    fn next_inventory_packet(connection: &ClientConnection, id: i32) -> ByteMessage {
+        let bytes = connection.shared.outbound.try_recv().unwrap();
+        let mut packet = ByteMessage::from_bytes(&bytes);
+        packet.read_var_int().unwrap(); // frame length
+        assert_eq!(packet.read_var_int().unwrap(), id);
+        packet
+    }
+
+    fn player_inventory_after_join_slot(connection: &ClientConnection) -> ByteMessage {
+        let mut player = next_inventory_packet(connection, 0x12);
+        assert_eq!(player.read_var_int().unwrap(), 0, "player inventory");
+        player.read_var_int().unwrap(); // state id
+        assert_eq!(player.read_var_int().unwrap(), 46);
+        assert_eq!(player.read_bytes(36).unwrap(), vec![0; 36]);
+        assert_eq!(player.read_var_int().unwrap(), 1, "compass stack count");
+        assert_eq!(
+            Some(player.read_var_int().unwrap()),
+            hollow_world::known_item_id("compass", Version::V26_3)
+        );
+        assert_eq!(player.read_var_int().unwrap(), 0, "added components");
+        assert_eq!(player.read_var_int().unwrap(), 0, "removed components");
+        player
+    }
+
+    fn compass_join_item() -> JoinItem {
+        JoinItem {
+            slot: 0,
+            material: "compass".into(),
+            name: "Servers".into(),
+            lore: Vec::new(),
+            amount: 1,
+            on_click: ClickAction::None,
+        }
     }
 
     #[test]

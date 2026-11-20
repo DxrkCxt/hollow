@@ -92,6 +92,7 @@ pub struct ConnShared {
     pub visible_eid: i32,
     pub(crate) visible_pose: Mutex<crate::play::world::visibility::VisiblePose>,
     pub held_hotbar: std::sync::atomic::AtomicI32,
+    pub(crate) picked_hotbar: Mutex<Option<Box<[i32; 9]>>>,
     pub(crate) scoreboard: Mutex<crate::play::scoreboard::SidebarState>,
     pub(crate) configuration_sent: AtomicBool,
     pub(crate) configuration_finishing: AtomicBool,

@@ -45,6 +45,13 @@ impl HandshakeIntent {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowSlotAction {
+    CrossSlot,
+    Swap(i16),
+    Drop,
+}
+
 /// Decoded inbound packets, carrying only what the handler needs.
 #[derive(Clone, Debug)]
 pub enum Inbound {
@@ -94,6 +101,11 @@ pub enum Inbound {
     ClickWindow {
         window_id: i32,
         slot: i16,
+    },
+    ChangeWindowSlots {
+        window_id: i32,
+        slot: i16,
+        action: WindowSlotAction,
     },
     CloseWindow {
         window_id: i32,

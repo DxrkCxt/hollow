@@ -255,6 +255,7 @@ pub async fn handle_connection(
             ),
         )),
         held_hotbar: std::sync::atomic::AtomicI32::new(0),
+        picked_hotbar: std::sync::Mutex::new(None),
         scoreboard: std::sync::Mutex::new(crate::play::scoreboard::SidebarState::default()),
         configuration_sent: std::sync::atomic::AtomicBool::new(false),
         configuration_finishing: std::sync::atomic::AtomicBool::new(false),

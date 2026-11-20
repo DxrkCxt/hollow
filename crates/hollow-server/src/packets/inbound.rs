@@ -5,6 +5,7 @@
 //! Each branch mirrors the `decode(ByteMessage, Version)` method in the
 //! corresponding Java inbound packet class.
 
+use hollow_protocol::packet::WindowSlotAction;
 use hollow_protocol::registry::{PacketKind, Version};
 use hollow_protocol::{
     ByteMessage, DecodeError, DecodeResult, HandshakeIntent, Inbound, KnownPack,
@@ -226,7 +227,26 @@ pub fn decode_inbound(
                 let _state = buf.read_var_int()?;
             }
             let slot = buf.read_i16()?;
-            Ok(Inbound::ClickWindow { window_id, slot })
+            let button = buf.read_u8()?;
+            if version.less(Version::V1_17) {
+                let _transaction = buf.read_i16()?;
+            }
+            let mode = if version.less(Version::V1_9) {
+                i32::from(buf.read_u8()?)
+            } else {
+                buf.read_var_int()?
+            };
+            let action = match mode {
+                1 | 5 | 6 => WindowSlotAction::CrossSlot, // shift click, drag, double click
+                2 => WindowSlotAction::Swap(i16::from(button)),
+                4 => WindowSlotAction::Drop,
+                _ => return Ok(Inbound::ClickWindow { window_id, slot }),
+            };
+            Ok(Inbound::ChangeWindowSlots {
+                window_id,
+                slot,
+                action,
+            })
         }
         PacketKind::CloseScreen => {
             let window_id = if version.more_or_equal(Version::V1_21_2) {

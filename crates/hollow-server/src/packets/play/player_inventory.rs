@@ -17,6 +17,28 @@ pub struct PacketPlayerInventory<'a> {
 
 impl PacketOut for PacketPlayerInventory<'_> {
     fn encode(&self, buf: &mut ByteMessage, version: Version) {
+        self.write_contents(buf, version, None);
+    }
+
+    fn kind(&self) -> PacketKind {
+        PacketKind::WindowItems
+    }
+}
+
+impl<'a> PacketPlayerInventory<'a> {
+    pub(crate) fn with_picked_hotbar(self, picked_hotbar: &'a [i32; 9]) -> impl PacketOut + 'a {
+        PlayerInventoryResync {
+            inventory: self,
+            picked_hotbar,
+        }
+    }
+
+    fn write_contents(
+        &self,
+        buf: &mut ByteMessage,
+        version: Version,
+        picked_hotbar: Option<&[i32; 9]>,
+    ) {
         let size: i16 = if version.more_or_equal(Version::V1_9) {
             46
         } else {
@@ -46,6 +68,12 @@ impl PacketOut for PacketPlayerInventory<'_> {
                     &item.lore,
                     self.placeholders,
                 );
+            } else if let Some(item_id) = picked_hotbar
+                .filter(|_| version.more_or_equal(Version::V1_21_4) && (36..45).contains(&proto))
+                .map(|picked| picked[(proto - 36) as usize])
+                .filter(|&id| id > 0)
+            {
+                slot::write_plain_slot(buf, item_id);
             } else {
                 slot::write_empty_slot(buf, version);
             }
@@ -53,6 +81,18 @@ impl PacketOut for PacketPlayerInventory<'_> {
         if version.more_or_equal(Version::V1_17_1) {
             slot::write_empty_slot(buf, version);
         }
+    }
+}
+
+struct PlayerInventoryResync<'a> {
+    inventory: PacketPlayerInventory<'a>,
+    picked_hotbar: &'a [i32; 9],
+}
+
+impl PacketOut for PlayerInventoryResync<'_> {
+    fn encode(&self, buf: &mut ByteMessage, version: Version) {
+        self.inventory
+            .write_contents(buf, version, Some(self.picked_hotbar));
     }
 
     fn kind(&self) -> PacketKind {
