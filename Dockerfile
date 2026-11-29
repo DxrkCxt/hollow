@@ -6,14 +6,15 @@
 # BuildKit cache mounts keep the cargo registry and target/ warm across builds.
 # ---------------------------------------------------------------------------
 FROM rust:1.96-slim-bookworm AS builder
+ARG TARGETARCH
 
 WORKDIR /build
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY .cargo .cargo
 COPY crates crates
 
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/build/target \
+RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=hollow-target-${TARGETARCH},target=/build/target \
     cargo build --locked --release --bin hollow && \
     cp target/release/hollow /usr/local/bin/hollow
 
@@ -34,8 +35,8 @@ USER hollow
 WORKDIR /data
 VOLUME ["/data"]
 
-# Default bind; override per-instance with HOLLOW_BIND / HOLLOW_PORT or CLI flags.
-ENV HOLLOW_BIND=0.0.0.0:25567
+# Embedded default config.yml already binds 0.0.0.0:25567; users may override via
+# /data/config.yml, HOLLOW_BIND / HOLLOW_PORT, or CLI flags.
 EXPOSE 25567
 
 # Self-contained probe: connects to the configured port (reads the same env), exit 0/1.

@@ -14,6 +14,8 @@ public final class HollowBungee extends Plugin {
     public synchronized void onEnable() {
         try {
             backend = NativeHollow.startProxy(getDataFolder().toPath());
+            backend.onUnexpectedExit(code -> getLogger().log(
+                    Level.SEVERE, "Native Hollow backend exited unexpectedly with code {0}", code));
         } catch (IOException | IllegalArgumentException error) {
             getLogger().log(Level.SEVERE, "Cannot start the native Hollow backend", error);
         }

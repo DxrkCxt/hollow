@@ -27,6 +27,8 @@ public final class HollowVelocity {
     public synchronized void onInitialize(ProxyInitializeEvent event) {
         try {
             backend = NativeHollow.startProxy(dataDirectory);
+            backend.onUnexpectedExit(code ->
+                    logger.error("Native Hollow backend exited unexpectedly with code {}", code));
         } catch (IOException | IllegalArgumentException error) {
             logger.error("Cannot start the native Hollow backend", error);
         }

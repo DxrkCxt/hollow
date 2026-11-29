@@ -11,13 +11,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntConsumer;
 
 final class NativeHollow implements AutoCloseable {
     private final Process process;
     private final Path binary;
     private final boolean proxy;
     private final Thread shutdownHook;
-    private boolean closed;
+    private volatile boolean closed;
 
     private NativeHollow(Process process, Path binary, boolean proxy) {
         this.process = process;
@@ -39,7 +40,35 @@ final class NativeHollow implements AutoCloseable {
         String target = target();
         boolean windows = target.startsWith("windows-");
         boolean proxy = workingDirectory != null;
-        Path directory = Files.createTempDirectory("hollow-native-");
+        try {
+            return startIn(args, workingDirectory, target, windows, proxy, null);
+        } catch (IOException firstError) {
+            if (!proxy) {
+                throw firstError;
+            }
+            // Retry inside dataDirectory in case java.io.tmpdir is mounted noexec.
+            Path fallbackRoot = workingDirectory.resolve(".hollow-native");
+            Files.createDirectories(fallbackRoot);
+            try {
+                return startIn(args, workingDirectory, target, windows, true, fallbackRoot);
+            } catch (IOException secondError) {
+                firstError.addSuppressed(secondError);
+                throw firstError;
+            }
+        }
+    }
+
+    private static NativeHollow startIn(
+            List<String> args,
+            Path workingDirectory,
+            String target,
+            boolean windows,
+            boolean proxy,
+            Path tempParent
+    ) throws IOException {
+        Path directory = tempParent == null
+                ? Files.createTempDirectory("hollow-native-")
+                : Files.createTempDirectory(tempParent, "bin-");
         Path binary = directory.resolve(windows ? "hollow.exe" : "hollow");
         try {
             try (var resource = NativeHollow.class.getResourceAsStream("/native/" + target)) {
@@ -49,7 +78,11 @@ final class NativeHollow implements AutoCloseable {
                 Files.copy(resource, binary);
             }
             if (!windows) {
-                Files.setPosixFilePermissions(binary, PosixFilePermissions.fromString("rwx------"));
+                try {
+                    Files.setPosixFilePermissions(binary, PosixFilePermissions.fromString("rwx------"));
+                } catch (UnsupportedOperationException ignored) {
+                    binary.toFile().setExecutable(true, true);
+                }
             }
 
             var command = new ArrayList<String>(args.size() + 1);
@@ -58,6 +91,7 @@ final class NativeHollow implements AutoCloseable {
             var builder = new ProcessBuilder(command);
             if (proxy) {
                 builder.directory(workingDirectory.toFile());
+                builder.environment().put("HOLLOW_EXIT_ON_STDIN_EOF", "1");
                 builder.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                 builder.redirectError(ProcessBuilder.Redirect.INHERIT);
                 builder.redirectInput(ProcessBuilder.Redirect.PIPE);
@@ -76,6 +110,14 @@ final class NativeHollow implements AutoCloseable {
             deleteExtractedBinary(binary);
             throw error;
         }
+    }
+
+    void onUnexpectedExit(IntConsumer handler) {
+        process.onExit().thenAccept(exited -> {
+            if (!closed) {
+                handler.accept(exited.exitValue());
+            }
+        });
     }
 
     int waitFor() throws InterruptedException {
