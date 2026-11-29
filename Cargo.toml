@@ -25,7 +25,7 @@ hollow-world = { version = "1.0.0", path = "crates/hollow-world" }
 hollow-server = { version = "1.0.0", path = "crates/hollow-server" }
 
 # External crates
-aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc"] }
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
 base64 = "0.23.1"
 bytes = "1.11.1"
 crab_nbt = "0.2.11"
