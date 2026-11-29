@@ -88,7 +88,7 @@ jobs:
         run: cargo test --locked --workspace --doc --target ${{ matrix.target }}
       - name: Build release binary
         run: cargo build --locked --release --bin hollow --target ${{ matrix.target }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: hollow-${{ matrix.name }}
           path: target/${{ matrix.target }}/release/${{ matrix.bin }}

@@ -50,7 +50,7 @@ jobs:
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/hollow${{ matrix.ext }}" \
              "dist/hollow-${GITHUB_REF_NAME}-${{ matrix.name }}${{ matrix.ext }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: hollow-${{ matrix.name }}
           path: dist/*
