@@ -41,11 +41,19 @@ impl Overlay {
 
     /// Override from a dotted `key.path=value` string (the `--set` escape hatch). The
     /// value is parsed as a YAML scalar, so `true`/`123`/`1.5` get their natural types
-    /// and anything else stays a string.
+    /// and anything else stays a string. An empty value stays `""` (not `null`).
     pub fn set(dotted_key: &str, raw_value: &str) -> Overlay {
-        let path = dotted_key.split('.').map(|s| s.to_string()).collect();
-        let value = serde_norway::from_str::<serde_norway::Value>(raw_value)
-            .unwrap_or_else(|_| serde_norway::Value::String(raw_value.to_string()));
+        let path: Vec<String> = dotted_key
+            .split('.')
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .collect();
+        let value = if raw_value.is_empty() {
+            serde_norway::Value::String(String::new())
+        } else {
+            serde_norway::from_str::<serde_norway::Value>(raw_value)
+                .unwrap_or_else(|_| serde_norway::Value::String(raw_value.to_string()))
+        };
         Overlay { path, value }
     }
 
@@ -165,6 +173,16 @@ pub fn env_overlays() -> Vec<Overlay> {
     }
     env_str(&mut v, "HOLLOW_VERSION_NAME", &["ping", "version"]);
     env_int(&mut v, "HOLLOW_PROTOCOL", &["ping", "protocol"]);
+    env_bool(
+        &mut v,
+        "HOLLOW_PING_REPLY_TO_STATUS",
+        &["ping", "replyToStatus"],
+    );
+    env_bool(
+        &mut v,
+        "HOLLOW_PING_SHOW_ONLINE_PLAYER_COUNT",
+        &["ping", "showOnlinePlayerCount"],
+    );
     env_str(&mut v, "HOLLOW_DIMENSION", &["dimension"]);
     env_int(&mut v, "HOLLOW_GAMEMODE", &["gameMode"]);
     env_bool(&mut v, "HOLLOW_SECURE_PROFILE", &["secureProfile"]);
@@ -231,12 +249,14 @@ pub fn env_overlays() -> Vec<Overlay> {
     {
         v.push(Overlay::str(&["infoForwarding", "type"], t));
     }
-    env_str(
-        &mut v,
-        "HOLLOW_FORWARDING_SECRET",
-        &["infoForwarding", "secret"],
-    );
-    if let Ok(t) = std::env::var("HOLLOW_FORWARDING_TOKENS") {
+    if let Ok(secret) = std::env::var("HOLLOW_FORWARDING_SECRET")
+        && !secret.is_empty()
+    {
+        v.push(Overlay::str(&["infoForwarding", "secret"], secret));
+    }
+    if let Ok(t) = std::env::var("HOLLOW_FORWARDING_TOKENS")
+        && !t.trim().is_empty()
+    {
         let seq = t
             .split([',', '\n'])
             .map(str::trim)
@@ -412,6 +432,13 @@ pub fn env_overlays() -> Vec<Overlay> {
         &["actionBar", "text"],
         &["actionBar", "enable"],
     );
+    env_bool(&mut v, "HOLLOW_ACTION_BAR_ENABLE", &["actionBar", "enable"]);
+    env_bool(
+        &mut v,
+        "HOLLOW_COMPACT_JOIN",
+        &["connection", "compactJoin"],
+    );
+    env_bool(&mut v, "HOLLOW_STRICT_CONFIG", &["strictConfig"]);
 
     v
 }

@@ -55,12 +55,16 @@ Use `--set key.path=value` for keys without a dedicated environment variable.
 | `HOLLOW_CONFIG` | — | Path to the YAML file |
 | `HOLLOW_BIND` | `bind.ip` + `bind.port` | `host:port`; `HOLLOW_HOST` / `HOLLOW_PORT` override either half (`*` = all interfaces) |
 | `HOLLOW_MAX_PLAYERS` | `maxPlayers` | `0` or `-1` = unlimited |
-| `HOLLOW_MOTD` | `ping.description` | MiniMessage |
+| `HOLLOW_MOTD`, `HOLLOW_PING_DESCRIPTION` | `ping.description` | MiniMessage |
 | `HOLLOW_VERSION_NAME` | `ping.version` | MiniMessage |
 | `HOLLOW_PROTOCOL` | `ping.protocol` | `-1` = echo the client's protocol |
+| `HOLLOW_PING_REPLY_TO_STATUS` | `ping.replyToStatus` | Set `false` to drop status pings silently, default `true` |
+| `HOLLOW_PING_SHOW_ONLINE_PLAYER_COUNT` | `ping.showOnlinePlayerCount` | Set `false` to report `0` online players in status pings, default `true` |
 | `HOLLOW_DIMENSION` | `dimension` | `OVERWORLD` / `THE_NETHER` / `THE_END` |
 | `HOLLOW_GAMEMODE` | `gameMode` | `0`–`3` |
 | `HOLLOW_SECURE_PROFILE` | `secureProfile` | |
+| `HOLLOW_COMPACT_JOIN` | `connection.compactJoin` | Skip optional 1.20.5+ registries/tags to cut login traffic, default `false` |
+| `HOLLOW_STRICT_CONFIG` | `strictConfig` | Fail startup instead of warning on unknown `config.yml` keys, default `false` |
 | `HOLLOW_BRAND`, `HOLLOW_BRAND_ENABLE` | `brandName.*` | Setting the text auto-enables the section |
 | `HOLLOW_JOIN_MESSAGE`, `HOLLOW_JOIN_MESSAGE_ENABLE` | `joinMessage.*` | |
 | `HOLLOW_PLAYER_LIST`, `HOLLOW_PLAYER_LIST_USERNAME` | `playerList.*` | |
@@ -73,12 +77,17 @@ Use `--set key.path=value` for keys without a dedicated environment variable.
 | `HOLLOW_FLOODGATE_ENABLE` | `floodgate.enable` | Authenticate Geyser and Floodgate handshakes, default `false` |
 | `HOLLOW_FLOODGATE_KEY_FILE` | `floodgate.keyFile` | Floodgate's raw `key.pem` path, relative to the config file directory or absolute |
 | `HOLLOW_FLOODGATE_TRUSTED_PEERS` | `floodgate.trustedPeers` | Comma- or newline-separated proxy IP addresses |
+| `HOLLOW_FLOODGATE_USERNAME_PREFIX` | `floodgate.usernamePrefix` | Default `.` |
+| `HOLLOW_FLOODGATE_REPLACE_SPACES` | `floodgate.replaceSpaces` | Replace spaces with `_`, default `true` |
+| `HOLLOW_FLOODGATE_EDUCATION` | `floodgate.education` | Accept EduGeyser / EduFloodgate handshakes, default `false` |
+| `HOLLOW_FLOODGATE_EDUCATION_USERNAME_PREFIX` | `floodgate.educationUsernamePrefix` | Default `+` |
+| `HOLLOW_FLOODGATE_EDUCATION_UUID_LEGACY` | `floodgate.educationUuidLegacy` | Legacy EduFloodgate UUID scheme, default `false` |
 | `HOLLOW_READ_TIMEOUT` | `readTimeout` | Milliseconds to enter Play, then milliseconds to receive the next complete packet. `0` disables the deadlines. |
 | `HOLLOW_ACCEPT_TRANSFERS` | `acceptTransfers` | Accept incoming Minecraft transfers from 1.20.5+, default `false` |
 | `HOLLOW_FETCH_PLAYER_SKINS` | `fetchPlayerSkins` | Copy Mojang's public signed skin property for direct Java connections, default `false` |
 | `HOLLOW_DEBUG_LEVEL` | `debugLevel` | `0` errors … `3` debug |
 | `HOLLOW_LOG_PLAYERS_IP` | `logPlayersIp` | `false` redacts addresses |
-| `HOLLOW_LOG_FILE` | `logFile` | Optional file path, relative to the config file directory or absolute |
+| `HOLLOW_LOG_FILE` | `logFile` | Optional daily-rotating async log file path (`hollow.log` -> `hollow-YYYY-MM-DD.log`), relative to the config file directory or absolute |
 | `HOLLOW_WORKER_THREADS` | `workerThreads` | Tokio worker threads |
 | `HOLLOW_TRAFFIC_ENABLE` | `traffic.enable` | |
 | `HOLLOW_MAX_PACKET_SIZE` | `traffic.maxPacketSize` | |
@@ -89,9 +98,10 @@ Use `--set key.path=value` for keys without a dedicated environment variable.
 | `HOLLOW_VIEW_DISTANCE` | `world.viewDistance` | minimum 2 |
 | `HOLLOW_WORLD_BORDER_ENABLE` / `DIAMETER` / `CENTER_X` / `CENTER_Z` / `WARNING_DISTANCE` / `WARNING_TIME` | `world.border.*` | Static border from 1.8+, disabled by default |
 | `HOLLOW_WORLD_PICK_ITEMS` | `world.pickItems` | Pick schematic items in creative from 1.21.4+, disabled by default |
-| `HOLLOW_KEEP_ALIVE_INTERVAL` | `keepAliveInterval` | seconds |
+| `HOLLOW_KEEP_ALIVE_INTERVAL` | `keepAliveInterval` | seconds (`<= 1.7.6` clients always use a 2-second keep-alive cadence) |
 | `HOLLOW_COMPRESSION_THRESHOLD` | `compression.threshold` | `-1` disables |
-| `HOLLOW_ACTION_BAR` | `actionBar.text` | MiniMessage + placeholders |
+| `HOLLOW_ACTION_BAR`, `HOLLOW_ACTION_BAR_ENABLE` | `actionBar.*` | MiniMessage + placeholders |
+| `HOLLOW_SCOREBOARD_ENABLE`, `HOLLOW_SCOREBOARD_REFRESH` | `scoreboard.*` | Sidebar toggle and refresh interval (seconds) |
 | `HOLLOW_SCOREBOARD_TEAMS_ENABLE` | `scoreboard-teams.enable` | TAB-compatible tab sort |
 | `HOLLOW_CASE_SENSITIVE_SORTING` | `scoreboard-teams.case-sensitive-sorting` | `A–Z` then `a–z` when true |
 | `HOLLOW_SEE_OTHERS` | `player.seeOthers` | Show other players in the world |
@@ -99,6 +109,21 @@ Use `--set key.path=value` for keys without a dedicated environment variable.
 | `HOLLOW_COMMANDS_FLY_SPEED` | `commands.flySpeed` | Flight speed command alias, default `flyspeed` |
 | `HOLLOW_COMMANDS_TRANSFER` | `commands.transfer` | Outbound transfer command alias for 1.20.5+, empty by default |
 | `HOLLOW_JOIN_ITEMS_ENABLE` | `joinItems.enable` | ItemJoin-style hotbar items |
+
+### YAML environment interpolation & unknown-key validation
+
+`config.yml` expands `${VAR}` and `${VAR:-default}` against the process environment before parsing YAML. Use `\${VAR}` to keep a literal `${VAR}` sequence.
+
+Unknown keys in `config.yml` log a startup warning (catching typos without breaking rolling upgrades). Set `strictConfig: true` (or `HOLLOW_STRICT_CONFIG=true`) to fail startup on any unknown key.
+
+### Compact join (`connection.compactJoin`)
+
+When `connection.compactJoin: true` (or `HOLLOW_COMPACT_JOIN=true`), Minecraft 1.20.5+ clients receive only the registries and tags required to enter a limbo world (skipping `banner_pattern`, `enchantment`, `enchantment_provider`, `instrument`, `jukebox_song`, `test_environment`, `test_instance`, `trim_material`, and `trim_pattern`, plus non-essential tag groups). This cuts join bandwidth significantly for empty lobbies and large login floods.
+
+### Customizable kick messages (`messages.*`)
+
+Every server-initiated disconnect message can be customized in MiniMessage under `messages:`:
+`serverFull`, `proxyRequired`, `timedOut`, `unsupportedVersion`, `transfersDisabled`, `invalidHandshake`, `invalidUsername`, `modernForwardingVersion`, `bungeeGuardInvalid`, `velocitySecretInvalid`, `floodgateRequired`, `floodgateIdentityMismatch`, and `duplicateLogin`. Omitted keys fall back to the built-in English defaults.
 
 Placeholders in NPC names, menu text, action bar, and action fields:
 `{player}` `{username}` `{nick}` `{uuid}` `{online}` `{max}` `{ping}` `{version}` `{address}`

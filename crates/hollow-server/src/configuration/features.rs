@@ -51,7 +51,11 @@ pub fn merge_npcs(inline: Vec<Npc>, settings: Option<&Path>) -> Vec<Npc> {
 }
 
 pub fn merge_holograms(inline: Vec<Hologram>, settings: Option<&Path>) -> Vec<Hologram> {
-    let mut next_id = inline.iter().map(|h| h.entity_id).max().unwrap_or(2000) + 1;
+    let mut next_id = inline
+        .iter()
+        .map(|h| h.entity_id.saturating_add(h.entity_span()))
+        .max()
+        .unwrap_or(2001);
     let mut by_id: HashMap<String, Hologram> =
         inline.into_iter().map(|h| (h.id.clone(), h)).collect();
     for (stem, value) in load_yaml_dir(settings, "holograms") {
@@ -95,19 +99,17 @@ pub fn parse_scoreboard_settings(
         .unwrap_or(true);
     let toggle_command = node
         .map(|n| {
-            let s = get_string(n, &["toggleCommand"], "");
-            if s.is_empty() {
-                get_string(n, &["toggle-command"], "sb")
+            if nav(n, &["toggleCommand"]).is_some() {
+                get_string(n, &["toggleCommand"], "")
             } else {
-                s
+                get_string(n, &["toggle-command"], "sb")
             }
         })
         .unwrap_or_else(|| "sb".into());
     let refresh_seconds = node
         .map(|n| {
-            let v = get_i64(n, &["refreshSeconds"], 0);
-            if v > 0 {
-                v
+            if nav(n, &["refreshSeconds"]).is_some() {
+                get_i64(n, &["refreshSeconds"], 5)
             } else {
                 get_i64(n, &["refresh-seconds"], 5)
             }

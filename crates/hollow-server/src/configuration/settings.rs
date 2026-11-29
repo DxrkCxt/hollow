@@ -37,6 +37,7 @@ pub struct WorldSettings {
     pub min_y: f64,
     pub void_teleport: bool,
     pub void_message: Component,
+    pub void_message_template: String,
     pub schematic_path: Option<PathBuf>,
     pub border: Option<WorldBorderSettings>,
     pub pick_items: bool,
@@ -102,4 +103,60 @@ pub struct PresentationSettings {
     pub player_list_header: Component,
     pub player_list_footer: Component,
     pub action_bar: Component,
+    pub action_bar_template: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct KickMessages {
+    pub server_full: Component,
+    pub already_connected: Component,
+    pub missing_profile: Component,
+    pub timed_out: Component,
+    pub unsupported_version: Component,
+    pub transfers_disabled: Component,
+    pub invalid_handshake: Component,
+    pub invalid_username: Component,
+    pub proxy_required: Component,
+    pub velocity_required: Component,
+    pub velocity_verify_failed: Component,
+    pub modern_forwarding_version: Component,
+    pub bungee_guard_invalid: Component,
+    pub floodgate_verify_failed: Component,
+    pub floodgate_transport_mismatch: Component,
+    pub floodgate_identity_mismatch: Component,
+}
+
+impl Default for KickMessages {
+    fn default() -> Self {
+        Self {
+            server_full: hollow_text::parse("<red>Too many players connected"),
+            already_connected: hollow_text::parse(
+                "<red>A player with this profile is already connected",
+            ),
+            missing_profile: hollow_text::parse("<red>Missing player profile"),
+            timed_out: hollow_text::parse("<red>Timed out"),
+            unsupported_version: hollow_text::parse("<red>Unsupported client version"),
+            transfers_disabled: hollow_text::parse("<red>This server does not accept transfers"),
+            invalid_handshake: hollow_text::parse("<red>Invalid handshake intent!"),
+            invalid_username: hollow_text::parse("<red>Invalid username"),
+            proxy_required: hollow_text::parse(
+                "<red>You've enabled player info forwarding. You need to connect with proxy",
+            ),
+            velocity_required: hollow_text::parse("<red>You need to connect with Velocity"),
+            velocity_verify_failed: hollow_text::parse("<red>Can't verify forwarded player info"),
+            modern_forwarding_version: hollow_text::parse(
+                "<red>Velocity modern forwarding requires Minecraft 1.13 or newer",
+            ),
+            bungee_guard_invalid: hollow_text::parse(
+                "<red>Invalid BungeeGuard token or handshake format",
+            ),
+            floodgate_verify_failed: hollow_text::parse("<red>Can't verify Floodgate player info"),
+            floodgate_transport_mismatch: hollow_text::parse(
+                "<red>Floodgate transport does not match the server forwarding mode",
+            ),
+            floodgate_identity_mismatch: hollow_text::parse(
+                "<red>Forwarded player identity does not match Floodgate",
+            ),
+        }
+    }
 }

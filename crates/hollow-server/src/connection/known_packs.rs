@@ -7,14 +7,15 @@ const CORE_NAMESPACE: &str = "minecraft";
 const CORE_ID: &str = "core";
 
 fn core_versions(version: Version) -> impl Iterator<Item = &'static str> {
-    // 1.21 and 1.21.1 both use protocol 767. Mojang's pack serializer
-    // produces the same 313 entries and ordered tags for both releases.
-    [
-        Some(version.display_name()),
-        (version == Version::V1_21).then_some("1.21.1"),
-    ]
-    .into_iter()
-    .flatten()
+    // Minor releases sharing a protocol number accept the same canonical core pack.
+    let alias = match version {
+        Version::V1_21 => Some("1.21.1"),
+        Version::V1_21_7 => Some("1.21.8"),
+        Version::V1_21_9 => Some("1.21.10"),
+        Version::V26_1 => Some("26.1.1"),
+        _ => None,
+    };
+    [Some(version.display_name()), alias].into_iter().flatten()
 }
 
 pub(super) fn offered_core_packs(version: Version) -> Vec<KnownPack> {

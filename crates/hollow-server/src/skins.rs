@@ -67,7 +67,8 @@ impl SkinLookup {
             .ok()
             .and_then(Result::ok)
             .flatten();
-        let expires = Instant::now()
+        let finished_at = Instant::now();
+        let expires = finished_at
             + if skin.is_some() {
                 POSITIVE_TTL
             } else {
@@ -75,17 +76,23 @@ impl SkinLookup {
             };
         let mut cache = self.cache.lock().unwrap();
         if cache.len() >= MAX_ENTRIES {
-            cache.retain(|_, entry| entry.expires > now);
+            cache.retain(|_, entry| entry.expires > finished_at);
         }
-        if cache.len() < MAX_ENTRIES {
-            cache.insert(
-                key,
-                CachedSkin {
-                    expires,
-                    property: skin.clone(),
-                },
-            );
+        if cache.len() >= MAX_ENTRIES
+            && let Some(oldest_key) = cache
+                .iter()
+                .min_by_key(|(_, entry)| entry.expires)
+                .map(|(k, _)| k.clone())
+        {
+            cache.remove(&oldest_key);
         }
+        cache.insert(
+            key,
+            CachedSkin {
+                expires,
+                property: skin.clone(),
+            },
+        );
         skin
     }
 }

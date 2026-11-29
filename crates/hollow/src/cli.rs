@@ -38,17 +38,21 @@ COMMON OPTIONS:
 
 ENVIRONMENT (CLI takes precedence):
     HOLLOW_CONFIG  HOLLOW_BIND  HOLLOW_HOST  HOLLOW_PORT  HOLLOW_MAX_PLAYERS
-    HOLLOW_MOTD  HOLLOW_VERSION_NAME  HOLLOW_PROTOCOL  HOLLOW_DIMENSION  HOLLOW_GAMEMODE
-    HOLLOW_SECURE_PROFILE  HOLLOW_BRAND  HOLLOW_JOIN_MESSAGE  HOLLOW_PLAYER_LIST_USERNAME
-    HOLLOW_HEADER  HOLLOW_FOOTER  HOLLOW_BOSSBAR_TEXT/COLOR/DIVISION/HEALTH
+    HOLLOW_MOTD  HOLLOW_VERSION_NAME  HOLLOW_PROTOCOL
+    HOLLOW_PING_REPLY_TO_STATUS  HOLLOW_PING_SHOW_ONLINE_PLAYER_COUNT
+    HOLLOW_DIMENSION  HOLLOW_GAMEMODE  HOLLOW_SECURE_PROFILE  HOLLOW_COMPACT_JOIN
+    HOLLOW_STRICT_CONFIG  HOLLOW_BRAND  HOLLOW_JOIN_MESSAGE  HOLLOW_PLAYER_LIST_USERNAME
+    HOLLOW_HEADER  HOLLOW_FOOTER  HOLLOW_ACTION_BAR  HOLLOW_ACTION_BAR_ENABLE
+    HOLLOW_BOSSBAR_TEXT/COLOR/DIVISION/HEALTH
     HOLLOW_TITLE  HOLLOW_SUBTITLE  HOLLOW_TITLE_FADE_IN/STAY/FADE_OUT
     HOLLOW_FORWARDING[_TYPE]  HOLLOW_FORWARDING_SECRET  HOLLOW_FORWARDING_TOKENS
-    HOLLOW_READ_TIMEOUT  HOLLOW_DEBUG_LEVEL  HOLLOW_LOG_PLAYERS_IP
-    HOLLOW_WORKER_THREADS
+    HOLLOW_READ_TIMEOUT  HOLLOW_DEBUG_LEVEL  HOLLOW_LOG_PLAYERS_IP  HOLLOW_LOG_FILE
+    HOLLOW_WORKER_THREADS  HOLLOW_KEEP_ALIVE_INTERVAL  HOLLOW_COMPRESSION_THRESHOLD
     HOLLOW_TRAFFIC_ENABLE  HOLLOW_MAX_PACKET_SIZE  HOLLOW_TRAFFIC_INTERVAL
     HOLLOW_MAX_PACKET_RATE  HOLLOW_MAX_PACKET_BYTES_RATE
     *_ENABLE toggles: HOLLOW_BRAND_ENABLE, HOLLOW_BOSSBAR_ENABLE, HOLLOW_TITLE_ENABLE,
-    HOLLOW_JOIN_MESSAGE_ENABLE, HOLLOW_HEADER_FOOTER_ENABLE, HOLLOW_PLAYER_LIST
+    HOLLOW_JOIN_MESSAGE_ENABLE, HOLLOW_HEADER_FOOTER_ENABLE, HOLLOW_PLAYER_LIST,
+    HOLLOW_SCOREBOARD_ENABLE, HOLLOW_JOIN_ITEMS_ENABLE
 
 Precedence (highest first): CLI flags > environment > config.yml > built-in defaults.
 Spin up many instances from one image, e.g.:
@@ -110,9 +114,24 @@ pub fn parse(argv: Vec<String>) -> Result<Action, CliError> {
         };
 
         match key.as_str() {
-            "-h" | "--help" => return Ok(Action::PrintHelp),
-            "-V" | "--version" => return Ok(Action::PrintVersion),
-            "--healthcheck" => healthcheck = true,
+            "-h" | "--help" => {
+                if inline.is_some() {
+                    return Err(CliError(format!("flag '{key}' does not take a value")));
+                }
+                return Ok(Action::PrintHelp);
+            }
+            "-V" | "--version" => {
+                if inline.is_some() {
+                    return Err(CliError(format!("flag '{key}' does not take a value")));
+                }
+                return Ok(Action::PrintVersion);
+            }
+            "--healthcheck" => {
+                if inline.is_some() {
+                    return Err(CliError(format!("flag '{key}' does not take a value")));
+                }
+                healthcheck = true;
+            }
             "-c" | "--config" => {
                 config = Some(PathBuf::from(take_value(&argv, &mut i, &inline, &key)?));
             }
@@ -191,7 +210,11 @@ pub fn parse(argv: Vec<String>) -> Result<Action, CliError> {
     }
 
     let config_path = config
-        .or_else(|| std::env::var_os("HOLLOW_CONFIG").map(PathBuf::from))
+        .or_else(|| {
+            std::env::var_os("HOLLOW_CONFIG")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        })
         .unwrap_or_else(default_config_path);
 
     if healthcheck {

@@ -223,7 +223,10 @@ impl PacketSnapshots {
             let mut push_presentation = |packet: &dyn PacketOut| append(&mut presentation, packet);
             if version.more_or_equal(Version::V1_13) {
                 push_presentation(&self.packet_declare_commands);
-                if let Some(brand) = &self.packet_plugin_message {
+                // 1.20.2+ already receives minecraft:brand during Configuration.
+                if version.less(Version::V1_20_2)
+                    && let Some(brand) = &self.packet_plugin_message
+                {
                     push_presentation(brand);
                 }
             }
@@ -302,12 +305,25 @@ impl PacketSnapshots {
                             buf.write_compound_tag(registry.codec_1_20(), v)
                         }),
                     });
+                } else if config.compact_join {
+                    for metadata_writer in
+                        registry.create_compact_registries_for_version(version, !known)
+                    {
+                        append(&PacketRegistryData { metadata_writer });
+                    }
+                    if version.more_or_equal(Version::V1_21_6) {
+                        append(&PacketUpdateTags {
+                            registry: &registry,
+                            compact: true,
+                        });
+                    }
                 } else {
                     for metadata_writer in registry.create_registries_for_version(version, !known) {
                         append(&PacketRegistryData { metadata_writer });
                     }
                     append(&PacketUpdateTags {
                         registry: &registry,
+                        compact: false,
                     });
                 }
                 Bytes::from(wire.into_boxed_slice())

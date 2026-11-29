@@ -206,16 +206,42 @@ pub fn decode_inbound(
         }
 
         PacketKind::InteractEntity => {
-            let entity_id = buf.read_var_int()?;
-            if version.more_or_equal(Version::V1_8) {
-                let _ty = buf.read_var_int()?;
+            if version.less(Version::V1_8) {
+                let entity_id = buf.read_i32()?;
+                let action = buf.read_u8().unwrap_or(0);
+                let primary = action == 0 || action == 1;
+                return Ok(Inbound::InteractEntity {
+                    entity_id,
+                    sneak: false,
+                    primary,
+                });
             }
+            let entity_id = buf.read_var_int()?;
+            let ty = buf.read_var_int()?;
+            if ty == 2 {
+                // INTERACT_AT carries hit target coordinates.
+                let _ = buf.read_f32()?;
+                let _ = buf.read_f32()?;
+                let _ = buf.read_f32()?;
+            }
+            let hand = if version.more_or_equal(Version::V1_9) && (ty == 0 || ty == 2) {
+                buf.read_var_int().unwrap_or(0)
+            } else {
+                0
+            };
             let sneak = if version.more_or_equal(Version::V1_16) {
                 buf.read_bool().unwrap_or(false)
             } else {
                 false
             };
-            Ok(Inbound::InteractEntity { entity_id, sneak })
+            // Vanilla 1.9+ sends INTERACT_AT + INTERACT for both main and off hand
+            // on a single right-click. Trigger once on attack (ty == 1) or main-hand INTERACT.
+            let primary = ty == 1 || (ty == 0 && hand == 0);
+            Ok(Inbound::InteractEntity {
+                entity_id,
+                sneak,
+                primary,
+            })
         }
         PacketKind::ClickWindow => {
             let window_id = if version.more_or_equal(Version::V1_21_2) {
@@ -259,6 +285,10 @@ pub fn decode_inbound(
         PacketKind::PlayerPosition | PacketKind::PlayerPositionLook => {
             let x = buf.read_f64()?;
             let y = buf.read_f64()?;
+            if version.less(Version::V1_8) {
+                // Pre-1.8 includes stance (eye Y) between feet Y and Z.
+                let _stance = buf.read_f64()?;
+            }
             let z = buf.read_f64()?;
             let (yaw, pitch) = if matches!(kind, PacketKind::PlayerPositionLook) {
                 (Some(buf.read_f32()?), Some(buf.read_f32()?))
@@ -289,7 +319,36 @@ pub fn decode_inbound(
                 slot: slot.clamp(0, 8),
             })
         }
-        PacketKind::UseItem | PacketKind::UseItemOn => Ok(Inbound::UseItem),
+        PacketKind::UseItem => {
+            let hand = if version.more_or_equal(Version::V1_9) {
+                buf.read_var_int().unwrap_or(0)
+            } else {
+                0
+            };
+            if hand == 0 {
+                Ok(Inbound::UseItem)
+            } else {
+                Err(DecodeError("ignore offhand use item".into()))
+            }
+        }
+        PacketKind::UseItemOn => {
+            // On 1.9+, right-clicking a block while holding an item also fires UseItem;
+            // only fire UseItemOn for pre-1.9 where UseItem does not exist, or main-hand clicks.
+            if version.less(Version::V1_9) {
+                Ok(Inbound::UseItem)
+            } else {
+                let hand = if version.more_or_equal(Version::V1_14) {
+                    buf.read_var_int().unwrap_or(1)
+                } else {
+                    0
+                };
+                if hand == 0 {
+                    Ok(Inbound::UseItem)
+                } else {
+                    Err(DecodeError("ignore offhand use item on".into()))
+                }
+            }
+        }
         PacketKind::PickItemFromBlock => {
             let position = buf.read_i64()?;
             let _include_data = buf.read_bool()?;
@@ -305,6 +364,12 @@ pub fn decode_inbound(
                 buf.read_var_int().unwrap_or(0)
             };
             Ok(Inbound::PlayerDig { status })
+        }
+        PacketKind::PlayerAbilities => {
+            let flags = buf.read_u8()?;
+            Ok(Inbound::PlayerAbilities {
+                flying: (flags & 0x02) != 0,
+            })
         }
 
         // ------------------------------------------------------------------
@@ -338,6 +403,25 @@ mod tests {
                 y: -11,
                 z: 92
             }
+        ));
+    }
+
+    #[test]
+    fn player_abilities_decodes_flying_flag_on_legacy_and_modern() {
+        let mut modern = ByteMessage::new();
+        modern.write_u8(0x02);
+        assert!(matches!(
+            decode_inbound(PacketKind::PlayerAbilities, &mut modern, Version::V26_3).unwrap(),
+            Inbound::PlayerAbilities { flying: true }
+        ));
+
+        let mut legacy = ByteMessage::new();
+        legacy.write_u8(0x00);
+        legacy.write_f32(0.05);
+        legacy.write_f32(0.1);
+        assert!(matches!(
+            decode_inbound(PacketKind::PlayerAbilities, &mut legacy, Version::V1_8).unwrap(),
+            Inbound::PlayerAbilities { flying: false }
         ));
     }
 }

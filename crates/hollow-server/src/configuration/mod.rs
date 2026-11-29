@@ -9,6 +9,7 @@ mod floodgate;
 mod hollow_config;
 mod overlay;
 mod settings;
+mod validate;
 mod world;
 mod yaml;
 
@@ -17,6 +18,6 @@ pub use floodgate::FloodgateSettings;
 pub use hollow_config::HollowConfig;
 pub use overlay::{Overlay, env_overlays};
 pub use settings::{
-    PlayerSettings, PresentationSettings, SpawnSettings, TrafficSettings, WorldBorderSettings,
-    WorldSettings,
+    KickMessages, PlayerSettings, PresentationSettings, SpawnSettings, TrafficSettings,
+    WorldBorderSettings, WorldSettings,
 };

@@ -268,7 +268,33 @@ impl DimensionRegistry {
         if version.less(Version::V1_20_5) {
             return Vec::new();
         }
-        Self::create_registries(self.get_registry_by_version(version), version, include_nbt)
+        Self::create_registries(
+            self.get_registry_by_version(version),
+            version,
+            include_nbt,
+            false,
+        )
+    }
+
+    /// Minimal Registry Data writers for `connection.compactJoin` mode (1.20.5+).
+    /// Keeps all vanilla-required registries (dimensions, biomes, damage types,
+    /// chat types, mob variants, dialogs, timelines) while skipping heavy optional
+    /// gameplay registries (enchantments, trim patterns/materials, banner patterns,
+    /// jukebox songs, instruments).
+    pub fn create_compact_registries_for_version(
+        &self,
+        version: Version,
+        include_nbt: bool,
+    ) -> Vec<MetadataWriter> {
+        if version.less(Version::V1_20_5) {
+            return Vec::new();
+        }
+        Self::create_registries(
+            self.get_registry_by_version(version),
+            version,
+            include_nbt,
+            true,
+        )
     }
 
     /// Iterate top-level codec entries. Each is a registry type whose value is a
@@ -277,6 +303,7 @@ impl DimensionRegistry {
         codec: &Arc<NbtCompound>,
         version: Version,
         include_nbt: bool,
+        compact: bool,
     ) -> Vec<MetadataWriter> {
         let mut writers: Vec<MetadataWriter> = Vec::new();
 
@@ -286,6 +313,9 @@ impl DimensionRegistry {
             // the network codec cannot resolve. An unlisted registry is simply
             // absent; no default item component requires it at join.
             if registry_type == "minecraft:sulfur_cube_archetype" && version == Version::V26_2 {
+                continue;
+            }
+            if compact && is_optional_limbo_registry(registry_type) {
                 continue;
             }
             let NbtTag::Compound(compound_registry) = tag else {
@@ -354,6 +384,16 @@ impl DimensionRegistry {
 
     /// Write synchronized tags from the embedded data in registry and name order.
     pub fn write_update_tags(&self, version: Version, buf: &mut ByteMessage) {
+        self.write_update_tags_inner(version, buf, false);
+    }
+
+    /// Write minimal synchronized tags for `connection.compactJoin` (`minecraft:dialog`
+    /// and `minecraft:timeline` only on 1.21.6+, matching vanilla limbo requirements).
+    pub fn write_compact_update_tags(&self, version: Version, buf: &mut ByteMessage) {
+        self.write_update_tags_inner(version, buf, true);
+    }
+
+    fn write_update_tags_inner(&self, version: Version, buf: &mut ByteMessage, compact: bool) {
         let tags = if version.more_or_equal(Version::V26_3) {
             &self.tags_26_3
         } else if version.more_or_equal(Version::V26_2) {
@@ -386,11 +426,18 @@ impl DimensionRegistry {
             .child_tags
             .iter()
             .filter_map(|(name, tag)| match tag {
-                NbtTag::Compound(tag) => Some((name.as_str(), Some(tag))),
+                NbtTag::Compound(tag)
+                    if !compact
+                        || matches!(name.as_str(), "minecraft:dialog" | "minecraft:timeline") =>
+                {
+                    Some((name.as_str(), Some(tag)))
+                }
                 _ => None,
             })
             .collect();
-        if version.more_or_equal(Version::V1_21_11) && version.less(Version::V26_3) {
+        if (compact && version.more_or_equal(Version::V1_21_6))
+            || (version.more_or_equal(Version::V1_21_11) && version.less(Version::V26_3))
+        {
             for name in ["minecraft:dialog", "minecraft:timeline"] {
                 if !registries.iter().any(|(key, _)| *key == name) {
                     registries.push((name, None));
@@ -438,6 +485,21 @@ impl DimensionRegistry {
             }
         }
     }
+}
+
+fn is_optional_limbo_registry(registry_type: &str) -> bool {
+    matches!(
+        registry_type,
+        "minecraft:banner_pattern"
+            | "minecraft:enchantment"
+            | "minecraft:enchantment_provider"
+            | "minecraft:instrument"
+            | "minecraft:jukebox_song"
+            | "minecraft:test_environment"
+            | "minecraft:test_instance"
+            | "minecraft:trim_material"
+            | "minecraft:trim_pattern"
+    )
 }
 
 #[cfg(test)]
@@ -775,5 +837,27 @@ mod tests {
             registry.biome_protocol_id(version, "minecraft:plains"),
             Some(41)
         );
+    }
+
+    #[test]
+    fn compact_registries_skip_optional_entries_and_keep_required_ones() {
+        let registry = DimensionRegistry::load();
+        for version in [Version::V1_21, Version::V26_3] {
+            let full = encoded_registry_ids(
+                &registry.create_registries_for_version(version, false),
+                version,
+            );
+            let compact = encoded_registry_ids(
+                &registry.create_compact_registries_for_version(version, false),
+                version,
+            );
+            assert!(compact.len() < full.len(), "{version:?}");
+            assert!(compact.iter().any(|id| id == "minecraft:dimension_type"));
+            assert!(compact.iter().any(|id| id == "minecraft:worldgen/biome"));
+            assert!(compact.iter().any(|id| id == "minecraft:damage_type"));
+            assert!(!compact.iter().any(|id| id == "minecraft:enchantment"));
+            assert!(!compact.iter().any(|id| id == "minecraft:trim_pattern"));
+            assert!(!compact.iter().any(|id| id == "minecraft:banner_pattern"));
+        }
     }
 }

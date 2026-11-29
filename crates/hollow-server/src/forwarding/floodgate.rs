@@ -172,7 +172,7 @@ fn authenticated_identity(
             uuid,
         )
     } else {
-        if !from_proxy || education_tenant.is_some() {
+        if education_tenant.is_some() {
             return Err(invalid);
         }
         linked_profile(link, uuid).ok_or(invalid)?

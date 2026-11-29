@@ -29,7 +29,7 @@ pub struct HollowServer {
     /// Serializes tab-team name assignment so two joiners cannot share a name.
     pub tab_lock: Mutex<()>,
     pub(crate) peer_lifecycle: Mutex<()>,
-    pub(crate) pending_sessions: Semaphore,
+    pub(crate) pending_sessions: Arc<Semaphore>,
     /// Parsed TAB sort types (from `scoreboard_teams` settings).
     pub tab_teams: crate::play::tab_sort::ScoreboardTeams,
     next_visible_eid: AtomicI32,
@@ -40,10 +40,26 @@ impl HollowServer {
         self.shutdown.notify_one();
     }
 
-    /// Unique entity id for a remote player model. Starts at 10_000 so it
-    /// never collides with the local player, NPCs, or holograms.
+    /// Unique entity id for a remote player model. Stays in `10_000..i32::MAX`
+    /// so it never wraps into the local player, NPC, or hologram ranges.
     pub fn next_visible_eid(&self) -> i32 {
-        self.next_visible_eid.fetch_add(1, Ordering::Relaxed)
+        let mut cur = self.next_visible_eid.load(Ordering::Relaxed);
+        loop {
+            let next = if !(10_000..i32::MAX - 1).contains(&cur) {
+                10_000
+            } else {
+                cur + 1
+            };
+            match self.next_visible_eid.compare_exchange_weak(
+                cur,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return cur,
+                Err(actual) => cur = actual,
+            }
+        }
     }
 }
 
@@ -68,7 +84,7 @@ pub async fn run(config: HollowConfig) -> std::io::Result<()> {
         connection_shutdown: watch::channel(false).0,
         tab_lock: Mutex::new(()),
         peer_lifecycle: Mutex::new(()),
-        pending_sessions: Semaphore::new(4096),
+        pending_sessions: Arc::new(Semaphore::new(4096)),
         tab_teams,
         next_visible_eid: AtomicI32::new(10_000),
         session_id: Uuid::new_v4(),
@@ -78,19 +94,50 @@ pub async fn run(config: HollowConfig) -> std::io::Result<()> {
     let mut periodic_tasks = JoinSet::new();
 
     // Keep-alive broadcast (vanilla default 15s; configurable).
+    // Legacy <= 1.7.6 clients time out aggressively (and Netty 1.7.2-1.7.6 expects
+    // frequent keep-alives to keep the read idle timer alive), so they get a 2s tick
+    // whenever the main interval is longer than 2s.
     {
-        let server = server.clone();
+        let main_server = server.clone();
         let secs = server.config.keep_alive_interval.max(1);
+        let split_legacy = secs > 2;
         periodic_tasks.spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(secs));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 interval.tick().await;
-                for shared in server.connections.all_shared_arc().iter() {
-                    shared.send_keep_alive();
+                let timed_out = &main_server.config.messages.timed_out;
+                for shared in main_server.connections.all_shared_arc().iter() {
+                    if split_legacy
+                        && shared
+                            .version()
+                            .less_or_equal(hollow_protocol::registry::Version::V1_7_6)
+                    {
+                        continue;
+                    }
+                    shared.send_keep_alive(timed_out);
                 }
             }
         });
+        if split_legacy {
+            let legacy_server = server.clone();
+            periodic_tasks.spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_secs(2));
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    interval.tick().await;
+                    let timed_out = &legacy_server.config.messages.timed_out;
+                    for shared in legacy_server.connections.all_shared_arc().iter() {
+                        if shared
+                            .version()
+                            .less_or_equal(hollow_protocol::registry::Version::V1_7_6)
+                        {
+                            shared.send_keep_alive(timed_out);
+                        }
+                    }
+                }
+            });
+        }
     }
 
     if server.config.scoreboard.enable && server.config.scoreboard.refresh_seconds > 0 {
@@ -133,12 +180,26 @@ pub async fn run(config: HollowConfig) -> std::io::Result<()> {
             accept = listener.accept() => {
                 match accept {
                     Ok((stream, peer)) => {
+                        let Ok(admission) = server.pending_sessions.clone().try_acquire_owned()
+                        else {
+                            drop(stream);
+                            continue;
+                        };
                         next_id += 1;
                         let id = next_id;
                         let server = server.clone();
-                        tasks.spawn(pipeline::handle_connection(stream, peer.to_string(), id, server));
+                        tasks.spawn(pipeline::handle_connection_with_permit(
+                            stream,
+                            peer.to_string(),
+                            id,
+                            server,
+                            admission,
+                        ));
                     }
-                    Err(e) => log::error(format!("Accept error: {e}")),
+                    Err(e) => {
+                        log::error(format!("Accept error: {e}"));
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                    }
                 }
             }
             _ = tasks.join_next(), if !tasks.is_empty() => {}
@@ -158,6 +219,7 @@ pub async fn run(config: HollowConfig) -> std::io::Result<()> {
     })
     .await;
     log::info("Server stopped, Goodbye!");
+    log::shutdown_file();
     Ok(())
 }
 
@@ -256,7 +318,7 @@ mod tests {
             session_id: Uuid::new_v4(),
             tab_lock: Mutex::new(()),
             peer_lifecycle: Mutex::new(()),
-            pending_sessions: Semaphore::new(4),
+            pending_sessions: Arc::new(Semaphore::new(4)),
             tab_teams,
             next_visible_eid: AtomicI32::new(10_000),
         });
@@ -279,7 +341,10 @@ mod tests {
             open_menu: Mutex::new(None),
             last_keep_alive_id: AtomicI64::new(0),
             last_keep_alive_sent_ms: AtomicI64::new(0),
+            missed_keep_alives: std::sync::atomic::AtomicU8::new(0),
+            last_void_tp_ms: AtomicI64::new(0),
             ping_ms: AtomicI32::new(0),
+            status_requested: AtomicBool::new(false),
             flying: AtomicBool::new(flying),
             can_fly: AtomicBool::new(can_fly),
             flying_speed: AtomicU32::new(flight_speed),
@@ -496,7 +561,7 @@ mod tests {
         let shared = &connection.shared;
         connection.update_state(State::Configuration);
 
-        shared.send_keep_alive();
+        shared.send_keep_alive(&connection.server.config.messages.timed_out);
         let id = shared
             .last_keep_alive_id
             .load(std::sync::atomic::Ordering::Relaxed);
@@ -509,7 +574,7 @@ mod tests {
             shared.outbound.try_recv().is_none(),
             "finish must wait for the reply"
         );
-        shared.send_keep_alive();
+        shared.send_keep_alive(&connection.server.config.messages.timed_out);
         connection.on_keep_alive_received(id.wrapping_add(1));
         assert!(shared.outbound.try_recv().is_none());
 

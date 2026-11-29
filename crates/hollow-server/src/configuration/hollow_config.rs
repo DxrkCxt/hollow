@@ -26,9 +26,10 @@ use super::features::{merge_holograms, merge_menus, merge_npcs, parse_scoreboard
 use super::floodgate::{FloodgateSettings, parse_floodgate};
 use super::overlay::Overlay;
 use super::settings::{
-    PlayerSettings, PresentationSettings, SpawnSettings, TrafficSettings, WorldBorderSettings,
-    WorldSettings,
+    KickMessages, PlayerSettings, PresentationSettings, SpawnSettings, TrafficSettings,
+    WorldBorderSettings, WorldSettings,
 };
+use super::validate;
 use super::world::{parse_holograms, parse_join_items, parse_menus, parse_npcs};
 use super::yaml::{
     get_bool, get_f32, get_f64, get_i32, get_i64, get_str, get_string, get_string_list, nav,
@@ -59,12 +60,14 @@ pub struct HollowConfig {
     pub keep_alive_interval: u64,
     pub compression_threshold: i32,
     pub compression_level: u32,
-    pub favicon_png: Option<Vec<u8>>,
+    pub favicon_data_url: Option<String>,
     pub npcs: Vec<Npc>,
     pub holograms: Vec<Hologram>,
     pub menus: HashMap<String, Menu>,
     pub allow_unsupported_versions: bool,
+    pub compact_join: bool,
     pub accept_transfers: bool,
+    pub messages: KickMessages,
     pub cmd_spawn: String,
     pub cmd_fly: String,
     pub cmd_fly_speed: String,
@@ -122,10 +125,14 @@ impl HollowConfig {
             Err(error) => return Err(error.into()),
         };
 
-        let mut conf: serde_norway::Value = serde_norway::from_str(&text)?;
+        let expanded = validate::expand_env_vars(&text)?;
+        let mut conf: serde_norway::Value = serde_norway::from_str(&expanded)?;
         for overlay in overlays {
             overlay.apply(&mut conf);
         }
+
+        let strict = get_bool(&conf, &["strictConfig"], false);
+        validate::check_unknown_keys(&conf, strict)?;
 
         parse_config(&conf, root)
     }
@@ -140,7 +147,12 @@ impl HollowConfig {
 // Empty ip -> InetSocketAddress(port)  i.e. wildcard/unspecified address.
 fn parse_address(conf: &serde_norway::Value) -> Result<SocketAddr, ConfigError> {
     let ip = get_string(conf, &["bind", "ip"], "");
-    let port = get_i32(conf, &["bind", "port"], 0) as u16;
+    let port_raw = get_i64(conf, &["bind", "port"], 0);
+    let port = u16::try_from(port_raw).map_err(|_| {
+        ConfigError::Semantic(format!(
+            "bind.port must be between 0 and 65535, got {port_raw}"
+        ))
+    })?;
 
     resolve_addr(&ip, port)
 }
@@ -181,10 +193,14 @@ fn parse_ping_data(conf: &serde_norway::Value) -> PingData {
     let description = parse_component(conf, &["ping", "description"]);
     let version = parse_component(conf, &["ping", "version"]);
     let protocol = get_i32(conf, &["ping", "protocol"], -1);
+    let reply_to_status = get_bool(conf, &["ping", "replyToStatus"], true);
+    let show_online_player_count = get_bool(conf, &["ping", "showOnlinePlayerCount"], true);
     PingData {
         description,
         version,
         protocol,
+        reply_to_status,
+        show_online_player_count,
     }
 }
 
@@ -274,17 +290,31 @@ fn parse_info_forwarding(
         }
     };
 
-    // secret — only resolved when type == MODERN (mirrors Java logic)
+    // secret — only resolved when type == MODERN
     let secret_key: Vec<u8> = if forwarding_type == ForwardingType::Modern {
         let raw = get_string(node, &["secret"], "");
-        resolve_secret(&raw, root)?
+        let key = resolve_secret(&raw, root)?;
+        if key.is_empty() || key == b"<YOUR_SECRET_HERE>" {
+            return Err(ConfigError::Semantic(
+                "infoForwarding.type=MODERN requires a non-empty, non-placeholder 'infoForwarding.secret'"
+                    .into(),
+            ));
+        }
+        key
     } else {
         Vec::new()
     };
 
     // tokens — only resolved when type == BUNGEE_GUARD
     let tokens: Vec<String> = if forwarding_type == ForwardingType::BungeeGuard {
-        resolve_tokens(node, root)?
+        let resolved = resolve_tokens(node, root)?;
+        if resolved.is_empty() || resolved.iter().any(|t| t == "<BUNGEE_GUARD_TOKEN>") {
+            return Err(ConfigError::Semantic(
+                "infoForwarding.type=BUNGEE_GUARD requires at least one valid non-placeholder token in 'infoForwarding.tokens'"
+                    .into(),
+            ));
+        }
+        resolved
     } else {
         Vec::new()
     };
@@ -309,7 +339,10 @@ fn resolve_secret(raw: &str, root: &Path) -> Result<Vec<u8>, ConfigError> {
                 path.display()
             ))
         })?;
-        Ok(content.trim().as_bytes().to_vec())
+        Ok(content
+            .trim_end_matches(&['\r', '\n'][..])
+            .as_bytes()
+            .to_vec())
     } else {
         Ok(raw.as_bytes().to_vec())
     }
@@ -319,8 +352,7 @@ fn resolve_secret(raw: &str, root: &Path) -> Result<Vec<u8>, ConfigError> {
 ///
 /// The `tokens` YAML value can be:
 ///   - a list, where each entry is either an inline token or `@file.txt`
-///   - a plain scalar `@file.txt` (whole file, one token per line)
-///   - anything else -> empty list
+///   - a plain scalar `@file.txt` (whole file, one token per line) or inline token
 fn resolve_tokens(node: &serde_norway::Value, root: &Path) -> Result<Vec<String>, ConfigError> {
     let tokens_val = match nav(node, &["tokens"]) {
         Some(v) => v,
@@ -345,10 +377,13 @@ fn resolve_tokens(node: &serde_norway::Value, root: &Path) -> Result<Vec<String>
     }
 
     // Scalar form
-    if let Some(scalar) = tokens_val.as_str()
-        && scalar.starts_with('@')
-    {
-        return read_token_file(scalar, root);
+    if let Some(scalar) = tokens_val.as_str() {
+        if scalar.starts_with('@') {
+            return read_token_file(scalar, root);
+        }
+        if !scalar.is_empty() {
+            return Ok(vec![scalar.to_string()]);
+        }
     }
 
     Ok(Vec::new())
@@ -358,7 +393,7 @@ fn resolve_tokens(node: &serde_norway::Value, root: &Path) -> Result<Vec<String>
 ///
 /// Read a file referenced by `@<path>`, returning non-blank, non-comment lines.
 fn read_token_file(entry: &str, root: &Path) -> Result<Vec<String>, ConfigError> {
-    let rel = entry.trim_start_matches('@');
+    let rel = entry.strip_prefix('@').unwrap_or(entry);
     let path = root.join(rel);
     let content = fs::read_to_string(&path).map_err(|e| {
         ConfigError::Semantic(format!(
@@ -469,8 +504,11 @@ fn parse_config(conf: &serde_norway::Value, root: &Path) -> Result<HollowConfig,
 
     // logPlayersIp (default true)
     let log_players_ip = get_bool(conf, &["logPlayersIp"], true);
-    let log_file = get_str(conf, &["logFile"], "");
-    let log_file = (!log_file.trim().is_empty()).then(|| root.join(log_file));
+    let log_file = get_string(conf, &["logFile"], "");
+    let log_file = {
+        let trimmed = log_file.trim();
+        (!trimmed.is_empty()).then(|| root.join(trimmed))
+    };
 
     // Tokio workers. `workerThreads` is the live key; the old
     // `netty.threads.workerGroup` is still accepted so existing files keep working.
@@ -505,13 +543,20 @@ fn parse_config(conf: &serde_norway::Value, root: &Path) -> Result<HollowConfig,
     let lock_time = get_bool(conf, &["world", "lockTime"], false);
     let min_y = get_f64(conf, &["world", "minY"], -64.0);
     let void_teleport = get_bool(conf, &["world", "voidTeleport"], true);
-    let void_message = parse_component(conf, &["world", "voidMessage"]);
+    if void_teleport && spawn_y < min_y {
+        return Err(ConfigError::Semantic(format!(
+            "spawn.y ({spawn_y}) must be >= world.minY ({min_y}) when world.voidTeleport is enabled"
+        )));
+    }
+    let void_message_template = get_string(conf, &["world", "voidMessage"], "");
+    let void_message = hollow_text::parse(&void_message_template);
     let use_action_bar = get_bool(conf, &["actionBar", "enable"], false);
-    let action_bar = parse_component(conf, &["actionBar", "text"]);
+    let action_bar_template = get_string(conf, &["actionBar", "text"], "");
+    let action_bar = hollow_text::parse(&action_bar_template);
     let tab_self = get_bool(conf, &["playerList", "self"], true);
     let compression_threshold = get_i32(conf, &["compression", "threshold"], -1);
     let compression_level = get_i32(conf, &["compression", "level"], 6).clamp(0, 9) as u32;
-    let favicon_png = load_favicon(conf, root);
+    let favicon_data_url = load_favicon(conf, root);
     let entity_id = get_i32(conf, &["player", "entityId"], 1).max(1);
     // A read-only load may run while another process publishes the defaults.
     let settings_dir = root.join("settings");
@@ -519,19 +564,23 @@ fn parse_config(conf: &serde_norway::Value, root: &Path) -> Result<HollowConfig,
     let npcs = merge_npcs(parse_npcs(conf), settings);
     let holograms = merge_holograms(parse_holograms(conf), settings);
     let menus = merge_menus(parse_menus(conf), settings);
-    let allow_unsupported_versions = get_bool(conf, &["allowUnsupportedVersions"], false)
-        || get_bool(conf, &["connection", "allowUnsupportedVersions"], false);
+    let allow_unsupported_versions = if nav(conf, &["allowUnsupportedVersions"]).is_some() {
+        get_bool(conf, &["allowUnsupportedVersions"], false)
+    } else {
+        get_bool(conf, &["connection", "allowUnsupportedVersions"], false)
+    };
+    let compact_join = get_bool(conf, &["connection", "compactJoin"], false);
     let accept_transfers = get_bool(conf, &["acceptTransfers"], false);
+    let messages = parse_kick_messages(conf);
     let cmd_spawn = get_string(conf, &["commands", "spawn"], "spawn");
     let cmd_fly = get_string(conf, &["commands", "fly"], "fly");
     let cmd_fly_speed = get_string(conf, &["commands", "flySpeed"], "flyspeed");
     let cmd_transfer = get_string(conf, &["commands", "transfer"], "");
     let schematic_path = {
-        let raw = get_string(conf, &["world", "schematic"], "");
-        let raw = if raw.is_empty() {
-            get_string(conf, &["world", "schematicFile"], "")
+        let raw = if nav(conf, &["world", "schematic"]).is_some() {
+            get_string(conf, &["world", "schematic"], "")
         } else {
-            raw
+            get_string(conf, &["world", "schematicFile"], "")
         };
         if raw.is_empty() {
             None
@@ -580,6 +629,7 @@ fn parse_config(conf: &serde_norway::Value, root: &Path) -> Result<HollowConfig,
             min_y,
             void_teleport,
             void_message,
+            void_message_template,
             schematic_path,
             border: parse_world_border(conf, spawn_x, spawn_z)?,
             pick_items: get_bool(conf, &["world", "pickItems"], false),
@@ -617,16 +667,19 @@ fn parse_config(conf: &serde_norway::Value, root: &Path) -> Result<HollowConfig,
             player_list_header,
             player_list_footer,
             action_bar,
+            action_bar_template,
         },
         keep_alive_interval,
         compression_threshold,
         compression_level,
-        favicon_png,
+        favicon_data_url,
         npcs,
         holograms,
         menus,
         allow_unsupported_versions,
+        compact_join,
         accept_transfers,
+        messages,
         cmd_spawn,
         cmd_fly,
         cmd_fly_speed,
@@ -677,10 +730,15 @@ fn parse_luckperms(
 }
 
 fn parse_scoreboard_teams(conf: &serde_norway::Value) -> ScoreboardTeamsSettings {
-    let enable = get_bool(conf, &["scoreboard-teams", "enable"], true)
-        && get_bool(conf, &["scoreboard-teams", "enabled"], true)
-        && get_bool(conf, &["scoreboardTeams", "enable"], true)
-        && get_bool(conf, &["scoreboardTeams", "enabled"], true);
+    let enable = if nav(conf, &["scoreboard-teams", "enable"]).is_some() {
+        get_bool(conf, &["scoreboard-teams", "enable"], true)
+    } else if nav(conf, &["scoreboard-teams", "enabled"]).is_some() {
+        get_bool(conf, &["scoreboard-teams", "enabled"], true)
+    } else if nav(conf, &["scoreboardTeams", "enable"]).is_some() {
+        get_bool(conf, &["scoreboardTeams", "enable"], true)
+    } else {
+        get_bool(conf, &["scoreboardTeams", "enabled"], true)
+    };
     let case_sensitive = get_bool(
         conf,
         &["scoreboard-teams", "case-sensitive-sorting"],
@@ -738,6 +796,44 @@ fn parse_world_border(
     Ok(Some(border))
 }
 
+fn parse_kick_messages(conf: &serde_norway::Value) -> KickMessages {
+    let mut out = KickMessages::default();
+    let Some(node) = nav(conf, &["messages"]) else {
+        return out;
+    };
+    let apply = |key: &str, target: &mut Component| {
+        if nav(node, &[key]).is_some() {
+            *target = hollow_text::parse(&get_string(node, &[key], ""));
+        }
+    };
+    apply("serverFull", &mut out.server_full);
+    apply("alreadyConnected", &mut out.already_connected);
+    apply("missingProfile", &mut out.missing_profile);
+    apply("timedOut", &mut out.timed_out);
+    apply("unsupportedVersion", &mut out.unsupported_version);
+    apply("transfersDisabled", &mut out.transfers_disabled);
+    apply("invalidHandshake", &mut out.invalid_handshake);
+    apply("invalidUsername", &mut out.invalid_username);
+    apply("proxyRequired", &mut out.proxy_required);
+    apply("velocityRequired", &mut out.velocity_required);
+    apply("velocityVerifyFailed", &mut out.velocity_verify_failed);
+    apply(
+        "modernForwardingVersion",
+        &mut out.modern_forwarding_version,
+    );
+    apply("bungeeGuardInvalid", &mut out.bungee_guard_invalid);
+    apply("floodgateVerifyFailed", &mut out.floodgate_verify_failed);
+    apply(
+        "floodgateTransportMismatch",
+        &mut out.floodgate_transport_mismatch,
+    );
+    apply(
+        "floodgateIdentityMismatch",
+        &mut out.floodgate_identity_mismatch,
+    );
+    out
+}
+
 fn parse_world_time(conf: &serde_norway::Value) -> i64 {
     if let Some(n) = nav(conf, &["world", "time"]).and_then(|v| v.as_i64()) {
         return n.clamp(0, 24000);
@@ -753,15 +849,25 @@ fn parse_world_time(conf: &serde_norway::Value) -> i64 {
     }
 }
 
-fn load_favicon(conf: &serde_norway::Value, root: &Path) -> Option<Vec<u8>> {
+fn load_favicon(conf: &serde_norway::Value, root: &Path) -> Option<String> {
+    use base64::Engine as _;
+    const MAX_FAVICON_BYTES: u64 = 256 * 1024;
     let rel = get_str(conf, &["ping", "favicon"], "server-icon.png");
     if rel.is_empty() {
         return None;
     }
     let path = root.join(rel);
-    fs::read(&path)
+    let meta = fs::metadata(&path).ok()?;
+    if meta.len() > MAX_FAVICON_BYTES {
+        return None;
+    }
+    let png = fs::read(&path)
         .ok()
-        .filter(|b| b.starts_with(&[0x89, b'P', b'N', b'G']))
+        .filter(|b| b.starts_with(&[0x89, b'P', b'N', b'G']))?;
+    Some(format!(
+        "data:image/png;base64,{}",
+        base64::prelude::BASE64_STANDARD.encode(&png)
+    ))
 }
 
 // ---------------------------------------------------------------------------

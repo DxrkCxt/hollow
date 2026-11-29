@@ -567,7 +567,7 @@ pub(super) fn parse_menu_node(fallback_id: &str, node: &serde_norway::Value) -> 
             raw
         }
     };
-    let size = get_i32(node, &["size"], 27).clamp(9, 54);
+    let size = (get_i32(node, &["size"], 27) / 9).clamp(1, 6) * 9;
     let mut items = HashMap::new();
     if let Some(item_map) = nav(node, &["items"]).and_then(|v| v.as_mapping()) {
         for (ik, item_node) in item_map {
@@ -642,21 +642,35 @@ pub(super) fn parse_scoreboard_node(fallback_id: &str, node: &serde_norway::Valu
 }
 
 pub(super) fn parse_join_items(conf: &serde_norway::Value) -> JoinItems {
-    let root = nav(conf, &["joinItems"]).or_else(|| nav(conf, &["hotbar"]));
-    let Some(root) = root else {
+    let join_items = nav(conf, &["joinItems"]);
+    let hotbar = nav(conf, &["hotbar"]);
+    let Some(root) = join_items.or(hotbar) else {
         return JoinItems::default();
     };
-    let enable = root
-        .as_mapping()
+    let enable = join_items
+        .and_then(|v| v.as_mapping())
         .and_then(|m| m.get("enable"))
         .and_then(|v| v.as_bool())
+        .or_else(|| {
+            hotbar
+                .and_then(|v| v.as_mapping())
+                .and_then(|m| m.get("enable"))
+                .and_then(|v| v.as_bool())
+        })
         .unwrap_or(true);
-    let locked = root
-        .as_mapping()
+    let locked = join_items
+        .and_then(|v| v.as_mapping())
         .and_then(|m| m.get("locked"))
         .and_then(|v| v.as_bool())
+        .or_else(|| {
+            hotbar
+                .and_then(|v| v.as_mapping())
+                .and_then(|m| m.get("locked"))
+                .and_then(|v| v.as_bool())
+        })
         .unwrap_or(true);
     let seq = nav(root, &["items"])
+        .or_else(|| hotbar.and_then(|h| nav(h, &["items"])))
         .and_then(|v| v.as_sequence())
         .cloned()
         .unwrap_or_default();

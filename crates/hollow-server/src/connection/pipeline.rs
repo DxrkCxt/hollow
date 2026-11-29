@@ -11,7 +11,7 @@ use bytes::{Buf, Bytes, BytesMut};
 use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{ReadHalf, WriteHalf};
-use tokio::sync::{Notify, SemaphorePermit};
+use tokio::sync::{Notify, OwnedSemaphorePermit};
 
 use crate::packets::decode_inbound;
 use crate::server::HollowServer;
@@ -54,11 +54,28 @@ fn try_read_frame(buf: &mut BytesMut, cap: i32) -> io::Result<Option<BytesMut>> 
     Ok(Some(buf.split_to(length)))
 }
 
-fn decode_frame(conn: &ClientConnection, frame: BytesMut, cap: i32) -> Option<Inbound> {
+fn decode_frame(
+    conn: &ClientConnection,
+    frame: BytesMut,
+    cap: i32,
+    limiter: &mut Option<TrafficLimiter>,
+) -> Option<Inbound> {
+    let wire_len = frame.len() as i32;
     let threshold = conn.shared.compression_threshold.load(Ordering::Relaxed);
     let frame = if threshold >= 0 {
         match compression::unwrap_frame(frame, cap) {
-            Ok(body) => body,
+            Ok(body) => {
+                if let Some(limiter) = limiter.as_mut()
+                    && let Err(reason) = limiter.check_inflated(wire_len, body.len() as i32)
+                {
+                    if log::is_debug() {
+                        log::debug(format!("Closed {} due to {reason}", conn.shared.address()));
+                    }
+                    conn.shared.close();
+                    return None;
+                }
+                body
+            }
             Err(_) => {
                 conn.shared.close();
                 return None;
@@ -109,8 +126,13 @@ fn decode_frame(conn: &ClientConnection, frame: BytesMut, cap: i32) -> Option<In
     }
 }
 
-async fn process_frame(conn: &ClientConnection, frame: BytesMut, cap: i32) {
-    let Some(inbound) = decode_frame(conn, frame, cap) else {
+async fn process_frame(
+    conn: &ClientConnection,
+    frame: BytesMut,
+    cap: i32,
+    limiter: &mut Option<TrafficLimiter>,
+) {
+    let Some(inbound) = decode_frame(conn, frame, cap, limiter) else {
         return;
     };
     let spawn = match (inbound, &conn.server.skins) {
@@ -205,14 +227,25 @@ async fn write_batch(
 
 /// Handle one accepted connection for its whole lifetime.
 pub async fn handle_connection(
-    mut stream: TcpStream,
+    stream: TcpStream,
     peer: String,
     id: u64,
     server: Arc<HollowServer>,
 ) {
-    let Ok(admission) = server.pending_sessions.try_acquire() else {
+    let Ok(admission) = server.pending_sessions.clone().try_acquire_owned() else {
         return;
     };
+    handle_connection_with_permit(stream, peer, id, server, admission).await;
+}
+
+/// Handle an already-admitted connection (permit acquired before task spawn).
+pub async fn handle_connection_with_permit(
+    mut stream: TcpStream,
+    peer: String,
+    id: u64,
+    server: Arc<HollowServer>,
+    admission: OwnedSemaphorePermit,
+) {
     let mut shutdown = server.connection_shutdown.subscribe();
     let _ = stream.set_nodelay(true);
     let shared = Arc::new(ConnShared {
@@ -231,7 +264,10 @@ pub async fn handle_connection(
         open_menu: std::sync::Mutex::new(None),
         last_keep_alive_id: std::sync::atomic::AtomicI64::new(0),
         last_keep_alive_sent_ms: std::sync::atomic::AtomicI64::new(0),
+        missed_keep_alives: std::sync::atomic::AtomicU8::new(0),
+        last_void_tp_ms: std::sync::atomic::AtomicI64::new(0),
         ping_ms: std::sync::atomic::AtomicI32::new(0),
+        status_requested: std::sync::atomic::AtomicBool::new(false),
         flying: std::sync::atomic::AtomicBool::new(
             server.config.player.flying || server.config.player.game_mode == 3,
         ),
@@ -334,7 +370,7 @@ async fn read_loop(
     timeout: Option<Duration>,
     cap: i32,
     limiter: &mut Option<TrafficLimiter>,
-    admission: SemaphorePermit<'_>,
+    admission: OwnedSemaphorePermit,
 ) -> io::Result<()> {
     let mut buf = BytesMut::with_capacity(256);
     let mut joining = Some(admission);
@@ -361,7 +397,7 @@ async fn read_loop(
             }
             return Ok(());
         }
-        let handling = process_frame(conn, frame, cap);
+        let handling = process_frame(conn, frame, cap, limiter);
         if let (true, Some(deadline)) = (joining.is_some(), join_deadline) {
             tokio::time::timeout_at(deadline, handling).await?;
         } else {

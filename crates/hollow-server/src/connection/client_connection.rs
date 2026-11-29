@@ -82,7 +82,10 @@ pub struct ConnShared {
     pub open_menu: Mutex<Option<String>>,
     pub last_keep_alive_id: std::sync::atomic::AtomicI64,
     pub last_keep_alive_sent_ms: std::sync::atomic::AtomicI64,
+    pub missed_keep_alives: std::sync::atomic::AtomicU8,
+    pub last_void_tp_ms: std::sync::atomic::AtomicI64,
     pub ping_ms: std::sync::atomic::AtomicI32,
+    pub status_requested: AtomicBool,
     pub flying: std::sync::atomic::AtomicBool,
     pub can_fly: std::sync::atomic::AtomicBool,
     pub flying_speed: std::sync::atomic::AtomicU32,
@@ -212,7 +215,7 @@ impl ConnShared {
         }
     }
 
-    pub fn send_keep_alive(&self) {
+    pub fn send_keep_alive(&self, timed_out_reason: &Component) {
         let state = self.encode_state.lock().unwrap();
         let awaiting_configuration = *state == State::Configuration
             && self.state() == State::Configuration
@@ -221,6 +224,18 @@ impl ConnShared {
         if !self.is_connected() || !(self.is_play_ready() || awaiting_configuration) {
             return;
         }
+        // If a previous Play KeepAlive went unanswered, enforce liveness even when readTimeout <= 0.
+        if self.is_play_ready() && self.last_keep_alive_sent_ms.load(Ordering::Relaxed) != 0 {
+            let missed = self.missed_keep_alives.fetch_add(1, Ordering::Relaxed) + 1;
+            if missed >= 2 {
+                drop(state);
+                let packet = PacketDisconnect {
+                    reason: timed_out_reason.clone(),
+                };
+                self.send_packet_and_close(&packet);
+                return;
+            }
+        }
         let version = self.version();
         let mut id = random_long();
         if version.less(Version::V1_12_2) {
@@ -228,7 +243,7 @@ impl ConnShared {
         }
         self.last_keep_alive_id.store(id, Ordering::Relaxed);
         self.last_keep_alive_sent_ms
-            .store(crate::time::now_ms(), Ordering::Relaxed);
+            .store(crate::time::monotonic_ms(), Ordering::Relaxed);
         self.send_framed(encode_framed(
             &PacketKeepAlive { id },
             *state,
@@ -242,8 +257,9 @@ impl ConnShared {
         let _state = self.encode_state.lock().unwrap();
         if id == self.last_keep_alive_id.load(Ordering::Relaxed) {
             let sent = self.last_keep_alive_sent_ms.swap(0, Ordering::Relaxed);
+            self.missed_keep_alives.store(0, Ordering::Relaxed);
             if sent > 0 {
-                let ping = (crate::time::now_ms() - sent).clamp(0, 60_000) as i32;
+                let ping = (crate::time::monotonic_ms() - sent).clamp(0, 60_000) as i32;
                 self.ping_ms.store(ping, Ordering::Relaxed);
                 return true;
             }
@@ -292,7 +308,7 @@ impl ClientConnection {
     pub fn fire_login_success(&self) -> bool {
         let config = &self.server.config;
         if let Err(reason) = self.server.connections.add_connection(self) {
-            self.disconnect(red_text(reason));
+            self.disconnect(*reason);
             return false;
         }
 
@@ -495,7 +511,7 @@ impl ClientConnection {
             )
         });
 
-        let state = self.state();
+        let state = self.shared.encode_state();
         if !(state == State::Login || state == State::Configuration || state == State::Play) {
             self.shared.close();
             return;

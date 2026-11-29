@@ -53,19 +53,25 @@ impl Connections {
         snapshot
     }
 
-    pub fn add_connection(&self, connection: &ClientConnection) -> Result<(), &'static str> {
+    pub fn add_connection(
+        &self,
+        connection: &ClientConnection,
+    ) -> Result<(), Box<hollow_text::Component>> {
+        let msgs = &connection.server.config.messages;
         let shared = &connection.shared;
-        let uuid = shared.uuid().ok_or("Missing player profile")?;
+        let uuid = shared
+            .uuid()
+            .ok_or_else(|| Box::new(msgs.missing_profile.clone()))?;
         {
             let mut roster = self.roster.lock().unwrap();
             let limit = connection.server.config.max_players;
             if limit > 0 && roster.connections.len() >= limit as usize {
-                return Err("Too many players connected");
+                return Err(Box::new(msgs.server_full.clone()));
             }
             match roster.connections.entry(uuid) {
                 Entry::Vacant(entry) => entry.insert(shared.clone()),
                 Entry::Occupied(_) => {
-                    return Err("A player with this profile is already connected");
+                    return Err(Box::new(msgs.already_connected.clone()));
                 }
             };
             roster.snapshot = None;

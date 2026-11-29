@@ -27,10 +27,15 @@ impl Default for InfoForwarding {
 
 impl InfoForwarding {
     pub fn has_token(&self, token: Option<&str>) -> bool {
-        match token {
-            Some(t) => self.tokens.iter().any(|x| x == t),
-            None => false,
+        let Some(t) = token else {
+            return false;
+        };
+        let t_bytes = t.as_bytes();
+        let mut matched = 0u8;
+        for candidate in &self.tokens {
+            matched |= ct_eq(candidate.as_bytes(), t_bytes);
         }
+        matched != 0
     }
 
     pub fn is_none(&self) -> bool {
@@ -45,4 +50,14 @@ impl InfoForwarding {
     pub fn is_bungee_guard(&self) -> bool {
         self.forwarding_type == ForwardingType::BungeeGuard
     }
+}
+
+/// Constant-time byte slice equality returning `1` when equal, `0` otherwise.
+fn ct_eq(a: &[u8], b: &[u8]) -> u8 {
+    let mut diff = a.len() ^ b.len();
+    let shared = a.len().min(b.len());
+    for i in 0..shared {
+        diff |= usize::from(a[i] ^ b[i]);
+    }
+    u8::from(diff == 0)
 }

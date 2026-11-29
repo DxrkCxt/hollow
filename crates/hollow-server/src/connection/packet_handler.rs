@@ -3,7 +3,6 @@
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 
-use base64::prelude::*;
 use uuid::Uuid;
 
 use crate::constants;
@@ -68,7 +67,13 @@ pub fn handle(conn: &ClientConnection, inbound: Inbound) -> bool {
         Inbound::PluginMessage { channel, data } => {
             crate::play::on_plugin_message(conn, &channel, &data)
         }
-        Inbound::InteractEntity { entity_id, .. } => crate::play::on_interact(conn, entity_id),
+        Inbound::InteractEntity {
+            entity_id, primary, ..
+        } => {
+            if primary {
+                crate::play::on_interact(conn, entity_id);
+            }
+        }
         Inbound::ClickWindow { window_id, slot } => {
             crate::play::on_click_window(conn, window_id, slot)
         }
@@ -89,6 +94,7 @@ pub fn handle(conn: &ClientConnection, inbound: Inbound) -> bool {
         Inbound::UseItem => crate::play::on_use_item(conn),
         Inbound::HeldItem { slot } => crate::play::on_held_item(conn, slot),
         Inbound::PlayerDig { status } => crate::play::on_dig(conn, status),
+        Inbound::PlayerAbilities { flying } => crate::play::on_player_abilities(conn, flying),
         Inbound::PickItemFromBlock { x, y, z } => {
             crate::play::world::pick_item::handle(conn, x, y, z)
         }
@@ -111,8 +117,10 @@ fn handle_handshake(
         }
         HandshakeIntent::Login | HandshakeIntent::Transfer => {
             conn.update_state(State::Login);
-            if intent == HandshakeIntent::Transfer && !config.accept_transfers {
-                conn.disconnect(red_text("This server does not accept transfers"));
+            if intent == HandshakeIntent::Transfer
+                && (!config.accept_transfers || version.less(Version::V1_20_5))
+            {
+                conn.disconnect(config.messages.transfers_disabled.clone());
                 return;
             }
 
@@ -120,7 +128,7 @@ fn handle_handshake(
                 if config.allow_unsupported_versions {
                     conn.update_version(Version::max());
                 } else {
-                    conn.disconnect(red_text("Unsupported client version"));
+                    conn.disconnect(config.messages.unsupported_version.clone());
                     return;
                 }
             }
@@ -144,7 +152,7 @@ fn handle_handshake(
             ) {
                 Ok(value) => value,
                 Err(_) => {
-                    conn.disconnect(red_text("Can't verify Floodgate player info"));
+                    conn.disconnect(config.messages.floodgate_verify_failed.clone());
                     return;
                 }
             };
@@ -152,22 +160,18 @@ fn handle_handshake(
                 .as_ref()
                 .is_some_and(|data| data.from_proxy == config.info_forwarding.is_none())
             {
-                conn.disconnect(red_text(
-                    "Floodgate transport does not match the server forwarding mode",
-                ));
+                conn.disconnect(config.messages.floodgate_transport_mismatch.clone());
                 return;
             }
 
             if config.info_forwarding.is_legacy() {
-                let mut split = host.split('\0').skip(1);
-                if let (Some(address), Some(uuid)) = (split.next(), split.next())
-                    && let Some(uuid) = uuid_util::from_string(uuid)
+                let split = forwarding::split_bungee_handshake(&host);
+                if split.len() >= 3
+                    && split.len() <= 4
+                    && let Some(uuid) = uuid_util::from_string(split[2])
                 {
-                    let properties = split.next();
-                    if split.next().is_some() {
-                        conn.disconnect(red_text("Invalid BungeeCord handshake format"));
-                        return;
-                    }
+                    let address = split[1];
+                    let properties = split.get(3).copied();
                     conn.set_address(address.to_string());
                     let mut profile = conn.shared.game_profile.lock().unwrap();
                     profile.uuid = Some(uuid);
@@ -175,23 +179,19 @@ fn handle_handshake(
                         profile.properties = forwarding::properties_from_bungee_json(json);
                     }
                 } else {
-                    conn.disconnect(red_text(
-                        "You've enabled player info forwarding. You need to connect with proxy",
-                    ));
+                    conn.disconnect(config.messages.proxy_required.clone());
                     return;
                 }
             } else if config.info_forwarding.is_bungee_guard() {
-                match forwarding::check_bungee_guard_handshake(&host, &config.info_forwarding) {
-                    Some((addr, uuid)) => {
+                match forwarding::parse_bungee_guard_handshake(&host, &config.info_forwarding) {
+                    Some((addr, uuid, properties)) => {
                         conn.set_address(addr);
                         let mut profile = conn.shared.game_profile.lock().unwrap();
                         profile.uuid = Some(uuid);
-                        if let Some(json) = host.split('\0').nth(3) {
-                            profile.properties = forwarding::properties_from_bungee_json(json);
-                        }
+                        profile.properties = properties;
                     }
                     None => {
-                        conn.disconnect(red_text("Invalid BungeeGuard token or handshake format"));
+                        conn.disconnect(config.messages.bungee_guard_invalid.clone());
                         return;
                     }
                 }
@@ -199,9 +199,7 @@ fn handle_handshake(
 
             if let Some(identity) = floodgate {
                 if conn.shared.uuid().is_some_and(|uuid| uuid != identity.uuid) {
-                    conn.disconnect(red_text(
-                        "Forwarded player identity does not match Floodgate",
-                    ));
+                    conn.disconnect(config.messages.floodgate_identity_mismatch.clone());
                     return;
                 }
                 conn.set_address(identity.address.to_string());
@@ -210,12 +208,23 @@ fn handle_handshake(
                 profile.username = Some(identity.username);
             }
         }
-        HandshakeIntent::Unknown => conn.disconnect(red_text("Invalid handshake intent!")),
+        HandshakeIntent::Unknown => conn.disconnect(config.messages.invalid_handshake.clone()),
     }
 }
 
 fn handle_status_request(conn: &ClientConnection) {
     let config = &conn.server.config;
+    if !config.ping_data.reply_to_status {
+        conn.shared.close();
+        return;
+    }
+    if conn.shared.status_requested.swap(true, Ordering::Relaxed) {
+        conn.shared.close();
+        return;
+    }
+    if !conn.version().is_supported() {
+        conn.update_version(Version::max());
+    }
     let static_protocol = config.ping_data.protocol;
 
     let protocol = if static_protocol > 0 {
@@ -226,19 +235,20 @@ fn handle_status_request(conn: &ClientConnection) {
         Version::max().protocol_number()
     };
 
+    let online_players = if config.ping_data.show_online_player_count {
+        conn.server.connections.count() as i32
+    } else {
+        0
+    };
+
     let response = PacketStatusResponse {
         version_name: hollow_text::legacy::serialize_section(&config.ping_data.version),
         protocol,
         max_players: config.max_players,
-        online_players: conn.server.connections.count() as i32,
+        online_players,
         description: config.ping_data.description.clone(),
         sample: Vec::new(),
-        favicon: conn
-            .server
-            .config
-            .favicon_png
-            .as_ref()
-            .map(|png| format!("data:image/png;base64,{}", BASE64_STANDARD.encode(png))),
+        favicon: config.favicon_data_url.clone(),
     };
     conn.send_packet(&response);
 }
@@ -248,15 +258,23 @@ pub(super) fn handle_login_start(conn: &ClientConnection, username: String) -> b
         conn.shared.close();
         return false;
     }
-    log::trace_join(|| format!("login_start user={username} ver={:?}", conn.version()));
     let config = &conn.server.config;
+    if username.is_empty() || username.bytes().any(|b| b < 0x20 || b == 0x7F) {
+        conn.disconnect(config.messages.invalid_username.clone());
+        return false;
+    }
+    log::trace_join(|| format!("login_start user={username} ver={:?}", conn.version()));
 
     if config.max_players > 0 && conn.server.connections.count() as i32 >= config.max_players {
-        conn.disconnect(red_text("Too many players connected"));
+        conn.disconnect(config.messages.server_full.clone());
         return false;
     }
 
     if config.info_forwarding.is_modern() {
+        if conn.version().less(Version::V1_13) {
+            conn.disconnect(config.messages.modern_forwarding_version.clone());
+            return false;
+        }
         if *conn.shared.velocity_login_message_id.lock().unwrap() != -1 {
             conn.shared.close();
             return false;
@@ -303,14 +321,14 @@ fn handle_login_plugin_response(
     let data = match (success, data) {
         (true, Some(d)) => d,
         _ => {
-            conn.disconnect(red_text("You need to connect with Velocity"));
+            conn.disconnect(config.messages.velocity_required.clone());
             return false;
         }
     };
 
     let mut msg = ByteMessage::from_bytes(&data);
     if !forwarding::check_velocity_key_integrity(&config.info_forwarding.secret_key, &mut msg) {
-        conn.disconnect(red_text("Can't verify forwarded player info"));
+        conn.disconnect(config.messages.velocity_verify_failed.clone());
         return false;
     }
 
@@ -345,7 +363,7 @@ fn handle_login_plugin_response(
     let (fwd_version, address, uuid, username, properties) = match result {
         Ok(v) => v,
         Err(_) => {
-            conn.disconnect(red_text("Can't verify forwarded player info"));
+            conn.disconnect(config.messages.velocity_verify_failed.clone());
             return false;
         }
     };
@@ -359,9 +377,7 @@ fn handle_login_plugin_response(
     }
 
     if conn.shared.uuid().is_some_and(|expected| expected != uuid) {
-        conn.disconnect(red_text(
-            "Forwarded player identity does not match Floodgate",
-        ));
+        conn.disconnect(config.messages.floodgate_identity_mismatch.clone());
         return false;
     }
 

@@ -17,7 +17,7 @@ bind:
   port: 25567
 
 # Max number of players can join to server
-# Set -1 to make it infinite
+# Set 0 or -1 to make it infinite
 maxPlayers: 100
 
 # Server's data in servers list
@@ -28,6 +28,12 @@ ping:
   # By default, its -1 to return the client version if it supported
   # https://minecraft.wiki/w/Minecraft_Wiki:Projects/wiki.vg_merge/Protocol_version_numbers
   protocol: -1
+  # Set to false to silently drop server-list status pings
+  replyToStatus: true
+  # Set to false to report 0 online players in server-list pings
+  showOnlinePlayerCount: true
+  # 64x64 PNG next to config.yml, shown in the server list
+  # favicon: server-icon.png
 
 # Available dimensions: OVERWORLD, THE_NETHER, THE_END
 dimension: THE_END
@@ -159,8 +165,31 @@ compression:
   threshold: -1
   level: 6
 
-# 64x64 PNG next to config.yml, shown in the server list
-# ping.favicon: server-icon.png
+# Connection tuning.
+connection:
+  # Compact join for 1.20.5+: skips optional registries (enchantments, trim, banner
+  # patterns, jukebox songs, instruments, tests) and non-essential tags to minimize
+  # login bandwidth for empty/limbo lobbies.
+  compactJoin: false
+
+# Kick/disconnect messages (MiniMessage). Defaults are used for omitted keys.
+# messages:
+#   serverFull: "<red>Server is full!"
+#   proxyRequired: "<red>You must connect through a proxy."
+#   timedOut: "<red>Timed out"
+#   unsupportedVersion: "<red>Unsupported client version."
+#   transfersDisabled: "<red>Incoming transfers are not enabled on this server."
+#   invalidHandshake: "<red>Invalid handshake."
+#   invalidUsername: "<red>Invalid username."
+#   modernForwardingVersion: "<red>Modern Velocity forwarding requires Minecraft 1.13 or newer."
+#   bungeeGuardInvalid: "<red>Failed to verify BungeeGuard token."
+#   velocitySecretInvalid: "<red>Unable to verify player details."
+#   floodgateRequired: "<red>Unable to verify Floodgate player details."
+#   floodgateIdentityMismatch: "<red>Floodgate identity does not match forwarded player."
+#   duplicateLogin: "<red>You logged in from another location."
+
+# Fail startup instead of warning when unknown keys appear in config.yml.
+strictConfig: false
 
 actionBar:
   enable: false
@@ -239,8 +268,10 @@ title:
 # Don't use secret if you do not use MODERN type
 #
 # Both `secret` and `tokens` accept the '@' prefix to load the value from an
-# external file (path is relative to the working directory). Useful when you
-# want to keep credentials out of config.yml - e.g. Docker secrets or SOPS.
+# external file (path is relative to config.yml, or absolute). You can also
+# interpolate environment variables anywhere in config.yml with ${VAR} or
+# ${VAR:-default} (escape literal dollar with \${VAR}). Useful when you want
+# to keep credentials out of config.yml - e.g. Docker secrets or SOPS.
 # Examples:
 #   secret: '@secret.txt'
 #   tokens: '@tokens.txt'        # one token per line, '#' comments allowed
@@ -280,7 +311,8 @@ logPlayersIp: true
 # 3 - Display errors, warnings, info, debug
 debugLevel: 2
 
-# Optionally append console log messages to a file relative to config.yml.
+# Optionally write console log messages asynchronously to a daily-rotated file
+# relative to config.yml (e.g. hollow.log -> hollow-YYYY-MM-DD.log).
 # logFile: hollow.log
 
 # Tokio worker threads (accept + connections). 4 is a good default.

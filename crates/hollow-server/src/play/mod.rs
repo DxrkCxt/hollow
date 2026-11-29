@@ -71,11 +71,10 @@ pub fn on_enter(conn: &ClientConnection) {
 
 fn send_action_bar(conn: &ClientConnection) {
     let p = &conn.server.config.presentation;
-    if !p.use_action_bar {
+    if !p.use_action_bar || p.action_bar_template.is_empty() {
         return;
     }
-    let raw = hollow_text::minimessage::serialize(&p.action_bar);
-    let parsed = hollow_text::parse(&conn.placeholders().apply(&raw));
+    let parsed = hollow_text::parse(&conn.placeholders().apply(&p.action_bar_template));
     actions::send_chat(
         conn,
         parsed,
@@ -164,7 +163,22 @@ pub fn on_held_item(conn: &ClientConnection, slot: i32) {
 }
 
 pub fn on_dig(conn: &ClientConnection, status: i32) {
-    if status == 3 || status == 4 {
+    // 3 = drop stack, 4 = drop item, 6 = swap item with offhand (F key, 1.9+).
+    if status == 3 || status == 4 || status == 6 {
         world::join_items::handle_drop(conn);
+        if status == 6 && conn.server.config.join_items.locked {
+            world::join_items::give(conn);
+        }
     }
+}
+
+pub fn on_player_abilities(conn: &ClientConnection, flying: bool) {
+    let allowed = conn
+        .shared
+        .can_fly
+        .load(std::sync::atomic::Ordering::Relaxed)
+        || conn.server.config.player.game_mode == 3;
+    conn.shared
+        .flying
+        .store(flying && allowed, std::sync::atomic::Ordering::Relaxed);
 }

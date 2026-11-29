@@ -97,6 +97,7 @@ pub enum Inbound {
     InteractEntity {
         entity_id: i32,
         sneak: bool,
+        primary: bool,
     },
     ClickWindow {
         window_id: i32,
@@ -132,5 +133,8 @@ pub enum Inbound {
     },
     PlayerDig {
         status: i32,
+    },
+    PlayerAbilities {
+        flying: bool,
     },
 }

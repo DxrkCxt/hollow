@@ -14,7 +14,7 @@ fn main() {
         Ok(a) => a,
         Err(e) => {
             eprintln!("error: {}\n", e.0);
-            print!("{}", cli::HELP);
+            eprint!("{}", cli::HELP);
             std::process::exit(2);
         }
     };

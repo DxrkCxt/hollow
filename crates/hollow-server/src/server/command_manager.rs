@@ -10,6 +10,8 @@ use crate::server::HollowServer;
 use crate::server::commands;
 
 pub fn start(server: Arc<HollowServer>) {
+    let exit_on_eof = std::env::var("HOLLOW_EXIT_ON_STDIN_EOF")
+        .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
     let server = Arc::downgrade(&server);
     let _ = std::thread::Builder::new()
         .name("hollow-commands".to_string())
@@ -24,6 +26,9 @@ pub fn start(server: Arc<HollowServer>) {
                     };
                     commands::dispatch(&server, cmd);
                 }
+            }
+            if exit_on_eof && let Some(server) = server.upgrade() {
+                server.request_shutdown();
             }
         });
 }

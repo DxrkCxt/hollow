@@ -10,7 +10,11 @@ pub mod npc;
 pub(crate) mod pick_item;
 pub mod visibility;
 
+use std::sync::atomic::Ordering;
+
 use crate::connection::ClientConnection;
+
+const VOID_TELEPORT_DEBOUNCE_MS: i64 = 500;
 
 /// Teleport back to spawn when the player falls below `world.minY`.
 pub fn on_void(conn: &ClientConnection, y: f64) -> bool {
@@ -18,12 +22,17 @@ pub fn on_void(conn: &ClientConnection, y: f64) -> bool {
     if !(w.void_teleport && y < w.min_y) {
         return false;
     }
-    conn.teleport_to_spawn();
-    let raw = hollow_text::minimessage::serialize(&w.void_message);
-    if raw.is_empty() {
+    let now = crate::time::monotonic_ms();
+    let prev = conn.shared.last_void_tp_ms.load(Ordering::Relaxed);
+    if prev != 0 && now - prev < VOID_TELEPORT_DEBOUNCE_MS {
         return true;
     }
-    let msg = hollow_text::parse(&conn.placeholders().apply(&raw));
+    conn.shared.last_void_tp_ms.store(now, Ordering::Relaxed);
+    conn.teleport_to_spawn();
+    if w.void_message_template.is_empty() {
+        return true;
+    }
+    let msg = hollow_text::parse(&conn.placeholders().apply(&w.void_message_template));
     crate::play::actions::send_chat(
         conn,
         msg,

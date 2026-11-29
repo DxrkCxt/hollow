@@ -18,7 +18,13 @@ pub(super) fn get_str<'a>(v: &'a serde_norway::Value, keys: &[&str], default: &'
 }
 
 pub(super) fn get_string(v: &serde_norway::Value, keys: &[&str], default: &str) -> String {
-    get_str(v, keys, default).to_string()
+    match nav(v, keys) {
+        Some(serde_norway::Value::String(s)) => s.clone(),
+        Some(serde_norway::Value::Number(n)) => n.to_string(),
+        Some(serde_norway::Value::Bool(b)) => b.to_string(),
+        Some(serde_norway::Value::Null) => String::new(),
+        _ => default.to_string(),
+    }
 }
 
 pub(super) fn get_bool(v: &serde_norway::Value, keys: &[&str], default: bool) -> bool {

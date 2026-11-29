@@ -150,6 +150,21 @@ impl PacketBucket {
         self.last_bucket_time += buckets_to_move as f64 * self.interval_resolution;
     }
 
+    fn record_extra_bytes(&mut self, bytes: i64) {
+        if bytes <= 0 {
+            return;
+        }
+        let newest = match &mut self.history {
+            Some(BucketHistory::Sparse(buckets)) => buckets.back_mut().map(|b| &mut b.counts),
+            Some(BucketHistory::Dense(dense)) => Some(&mut dense.counts[self.newest]),
+            None => None,
+        };
+        if let Some(newest) = newest {
+            newest[1] += bytes;
+        }
+        self.sum_bytes += bytes;
+    }
+
     fn current_packet_rate(&self) -> f64 {
         self.sum_packets as f64 / self.interval_seconds
     }
@@ -205,6 +220,32 @@ impl TrafficLimiter {
             {
                 return Err(format!(
                     "many bytes sent ({} in the last {:.1} seconds)",
+                    bucket.sum_bytes, interval_secs
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Charge extra bytes produced by zlib decompression without double-counting the packet.
+    pub fn check_inflated(&mut self, wire_bytes: i32, inflated_bytes: i32) -> Result<(), String> {
+        if self.max_packet_size > 0 && inflated_bytes > self.max_packet_size {
+            return Err(format!(
+                "large inflated packet size ({inflated_bytes} bytes)"
+            ));
+        }
+        let extra = i64::from(inflated_bytes) - i64::from(wire_bytes);
+        if extra <= 0 {
+            return Ok(());
+        }
+        if let Some(bucket) = &mut self.bucket {
+            bucket.record_extra_bytes(extra);
+            let interval_secs = bucket.interval_seconds;
+            if self.max_packet_bytes_rate > 0.0
+                && bucket.current_packet_bytes_rate() > self.max_packet_bytes_rate
+            {
+                return Err(format!(
+                    "many inflated bytes sent ({} in the last {:.1} seconds)",
                     bucket.sum_bytes, interval_secs
                 ));
             }
