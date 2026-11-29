@@ -79,9 +79,9 @@ impl SchematicWorld {
         if !(2..=3).contains(&version) {
             return Err(SchematicError::Format("only Sponge schematic v2/v3"));
         }
-        let width = short_of(root, "Width").unwrap_or(0) as i32;
-        let height = short_of(root, "Height").unwrap_or(0) as i32;
-        let length = short_of(root, "Length").unwrap_or(0) as i32;
+        let width = i32::from(short_of(root, "Width").unwrap_or(0) as u16);
+        let height = i32::from(short_of(root, "Height").unwrap_or(0) as u16);
+        let length = i32::from(short_of(root, "Length").unwrap_or(0) as u16);
         if width <= 0 || height <= 0 || length <= 0 {
             return Err(SchematicError::Format("invalid dimensions"));
         }
@@ -118,12 +118,14 @@ impl SchematicWorld {
         if expected > data.len() {
             return Err(SchematicError::Format("truncated BlockData"));
         }
-        let mut indices = decode_varints(&data, expected);
+        let mut indices = decode_varints(&data, expected)?;
         for index in &mut indices {
             *index = remap.get(index).copied().unwrap_or(-1);
         }
 
-        let be_list = list_of(blocks_tag, "BlockEntities").unwrap_or(&[]);
+        let be_list = list_of(blocks_tag, "BlockEntities")
+            .or_else(|| list_of(blocks_tag, "TileEntities"))
+            .unwrap_or(&[]);
         let mut block_entities = Vec::new();
         for tag in be_list {
             let NbtTag::Compound(c) = tag else { continue };
@@ -251,12 +253,22 @@ impl ResolvedSchematic<'_> {
 }
 
 fn decode_nbt(bytes: &[u8]) -> Result<Nbt, SchematicError> {
+    const MAX_SCHEMATIC_BYTES: u64 = 64 * 1024 * 1024;
     let mut decoded = Vec::new();
     if bytes.first() == Some(&0x1f) && bytes.get(1) == Some(&0x8b) {
         GzDecoder::new(bytes)
+            .take(MAX_SCHEMATIC_BYTES + 1)
             .read_to_end(&mut decoded)
             .map_err(|e| SchematicError::Nbt(e.to_string()))?;
+        if decoded.len() as u64 > MAX_SCHEMATIC_BYTES {
+            return Err(SchematicError::Format(
+                "decompressed schematic exceeds 64 MiB limit",
+            ));
+        }
     } else {
+        if bytes.len() as u64 > MAX_SCHEMATIC_BYTES {
+            return Err(SchematicError::Format("schematic exceeds 64 MiB limit"));
+        }
         decoded.extend_from_slice(bytes);
     }
     Nbt::read(&mut bytes::Bytes::from(decoded)).map_err(|e| SchematicError::Nbt(e.to_string()))
@@ -330,31 +342,35 @@ fn pos_of(c: &NbtCompound) -> (i32, i32, i32) {
     )
 }
 
-fn decode_varints(data: &[u8], expected: usize) -> Vec<i32> {
+fn decode_varints(data: &[u8], expected: usize) -> Result<Vec<i32>, SchematicError> {
     let mut out = Vec::with_capacity(expected);
     let mut i = 0;
     while i < data.len() && out.len() < expected {
         let mut n = 0u32;
         let mut shift = 0;
-        loop {
-            if i >= data.len() {
-                break;
-            }
+        let mut terminated = false;
+        while i < data.len() {
             let b = data[i];
             i += 1;
             n |= u32::from(b & 0x7F) << shift;
             if b & 0x80 == 0 {
+                terminated = true;
                 break;
             }
             shift += 7;
             if shift > 28 {
-                break;
+                return Err(SchematicError::Format("varint overflow in BlockData"));
             }
+        }
+        if !terminated {
+            return Err(SchematicError::Format("truncated varint in BlockData"));
         }
         out.push(n as i32);
     }
-    out.resize(expected, 0);
-    out
+    if out.len() != expected {
+        return Err(SchematicError::Format("truncated BlockData"));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -363,7 +379,8 @@ mod tests {
 
     #[test]
     fn varints_round() {
-        let v = decode_varints(&[0, 1, 127, 0x80, 0x01], 4);
+        let v = decode_varints(&[0, 1, 127, 0x80, 0x01], 4).unwrap();
         assert_eq!(v, vec![0, 1, 127, 128]);
+        assert!(decode_varints(&[0x80, 0x01], 2).is_err());
     }
 }

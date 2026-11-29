@@ -156,7 +156,7 @@ fn pack_sections(levels: &[u8], start: i32, count: usize, default: u8) -> Vec<Se
                             (plane * WIDTH + z + RADIUS as usize) * WIDTH + RADIUS as usize;
                         for (byte, levels) in output
                             .iter_mut()
-                            .zip(levels[source..][..16].chunks_exact(2))
+                            .zip(levels[source..][..16].as_chunks::<2>().0)
                         {
                             *byte = levels[0] | levels[1] << 4;
                         }

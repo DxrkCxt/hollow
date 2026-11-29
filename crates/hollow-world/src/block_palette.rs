@@ -147,22 +147,38 @@ fn table(version: Version) -> &'static Table {
 
     if version.more_or_equal(Version::V26_3) {
         embedded!("26.3")
+    } else if version.more_or_equal(Version::V26_2) {
+        embedded!("26.2")
     } else if version.more_or_equal(Version::V26_1) {
         embedded!("26.1")
     } else if version.more_or_equal(Version::V1_21_11) {
         embedded!("1.21.11")
+    } else if version.more_or_equal(Version::V1_21_9) {
+        embedded!("1.21.9")
     } else if version.more_or_equal(Version::V1_21_7) {
         embedded!("1.21.8")
+    } else if version.more_or_equal(Version::V1_21_6) {
+        embedded!("1.21.6")
     } else if version.more_or_equal(Version::V1_21_5) {
         embedded!("1.21.5")
     } else if version.more_or_equal(Version::V1_21_4) {
         embedded!("1.21.4")
+    } else if version.more_or_equal(Version::V1_21_2) {
+        embedded!("1.21.3")
     } else if version.more_or_equal(Version::V1_21) {
         embedded!("1.21.1")
-    } else if version.more_or_equal(Version::V1_20) {
+    } else if version.more_or_equal(Version::V1_20_5) {
+        embedded!("1.20.5")
+    } else if version.more_or_equal(Version::V1_20_3) {
         embedded!("1.20.4")
+    } else if version.more_or_equal(Version::V1_20_2) {
+        embedded!("1.20.2")
+    } else if version.more_or_equal(Version::V1_20) {
+        embedded!("1.20")
     } else if version.more_or_equal(Version::V1_19_4) {
         embedded!("1.19.4")
+    } else if version.more_or_equal(Version::V1_19_3) {
+        embedded!("1.19.3")
     } else if version.more_or_equal(Version::V1_19) {
         embedded!("1.19")
     } else if version.more_or_equal(Version::V1_18) {

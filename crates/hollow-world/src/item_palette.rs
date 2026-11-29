@@ -50,30 +50,50 @@ fn table(version: Version) -> &'static Table {
 
     if version.more_or_equal(Version::V26_3) {
         embedded!("26.3")
+    } else if version.more_or_equal(Version::V26_2) {
+        embedded!("26.2")
     } else if version.more_or_equal(Version::V26_1) {
         embedded!("26.1")
     } else if version.more_or_equal(Version::V1_21_11) {
         embedded!("1.21.11")
+    } else if version.more_or_equal(Version::V1_21_9) {
+        embedded!("1.21.9")
     } else if version.more_or_equal(Version::V1_21_7) {
         embedded!("1.21.8")
+    } else if version.more_or_equal(Version::V1_21_6) {
+        embedded!("1.21.6")
     } else if version.more_or_equal(Version::V1_21_5) {
         embedded!("1.21.5")
-    } else if version.more_or_equal(Version::V1_21_2) {
+    } else if version.more_or_equal(Version::V1_21_4) {
         embedded!("1.21.4")
+    } else if version.more_or_equal(Version::V1_21_2) {
+        embedded!("1.21.3")
     } else if version.more_or_equal(Version::V1_21) {
         embedded!("1.21.1")
     } else if version.more_or_equal(Version::V1_20_5) {
         embedded!("1.20.5")
-    } else if version.more_or_equal(Version::V1_20) {
+    } else if version.more_or_equal(Version::V1_20_3) {
         embedded!("1.20.3")
-    } else if version.more_or_equal(Version::V1_19) {
+    } else if version.more_or_equal(Version::V1_20) {
+        embedded!("1.20")
+    } else if version.more_or_equal(Version::V1_19_4) {
         embedded!("1.19.4")
+    } else if version.more_or_equal(Version::V1_19_3) {
+        embedded!("1.19.3")
+    } else if version.more_or_equal(Version::V1_19) {
+        embedded!("1.19")
     } else if version.more_or_equal(Version::V1_18) {
         embedded!("1.18")
     } else if version.more_or_equal(Version::V1_17) {
         embedded!("1.17")
-    } else if version.more_or_equal(Version::V1_16) {
+    } else if version.more_or_equal(Version::V1_16_2) {
         embedded!("1.16.2")
+    } else if version.more_or_equal(Version::V1_16) {
+        embedded!("1.16.1")
+    } else if version.more_or_equal(Version::V1_15) {
+        embedded!("1.15.2")
+    } else if version.more_or_equal(Version::V1_14) {
+        embedded!("1.14.4")
     } else {
         embedded!("1.13.2")
     }
@@ -124,13 +144,22 @@ mod tests {
     fn paper_is_known_on_each_table() {
         for v in [
             Version::V1_13,
+            Version::V1_14_4,
+            Version::V1_15_2,
+            Version::V1_16_1,
             Version::V1_16_4,
             Version::V1_17_1,
             Version::V1_18_2,
+            Version::V1_19,
+            Version::V1_19_3,
             Version::V1_19_4,
             Version::V1_20,
+            Version::V1_20_3,
             Version::V1_20_5,
+            Version::V1_21_2,
             Version::V1_21_4,
+            Version::V1_21_6,
+            Version::V1_21_9,
             Version::V1_21_11,
             Version::V26_1,
             Version::V26_2,
@@ -138,6 +167,14 @@ mod tests {
         ] {
             assert!(item_id("paper", v) > 0, "{v:?}");
         }
+        // Distinct intermediate tables: 1.14 added bell (absent in 1.13.2),
+        // 1.15 added honey_bottle (absent in 1.14.4), 1.21.9 added copper_lantern.
+        assert!(known_item_id("bell", Version::V1_13_2).is_none());
+        assert!(known_item_id("bell", Version::V1_14).is_some());
+        assert!(known_item_id("honey_bottle", Version::V1_14_4).is_none());
+        assert!(known_item_id("honey_bottle", Version::V1_15).is_some());
+        assert!(known_item_id("copper_lantern", Version::V1_21_7).is_none());
+        assert!(known_item_id("copper_lantern", Version::V1_21_9).is_some());
     }
 
     #[test]
