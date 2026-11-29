@@ -4,16 +4,22 @@
 
 # Runtime artifacts written when the server runs from a checkout
 /.hollow-init/
+/.hollow-native/
 /config.yml
 /settings/
 /settings.yml
+/logs/
 *.log
 
-# Editor / OS
+# Editor / OS / local notes
 .idea/
 .vscode/
 *.swp
 *~
+*.tmp
+*.bak
+*.orig
+*.local.md
 .DS_Store
 Thumbs.db
 

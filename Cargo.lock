@@ -490,6 +490,7 @@ dependencies = [
  "base64",
  "bytes",
  "crab_nbt",
+ "flate2",
  "hmac",
  "hollow-data",
  "hollow-protocol",
