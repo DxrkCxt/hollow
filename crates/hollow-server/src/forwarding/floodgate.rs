@@ -57,7 +57,7 @@ pub(crate) fn floodgate_handshake<'a>(
     };
 
     let settings = settings.ok_or(FloodgateError::Disabled)?;
-    if !socket_peer.is_some_and(|peer| settings.trusted_peers.contains(&peer.to_canonical())) {
+    if !socket_peer.is_some_and(|peer| settings.trusts_peer(peer)) {
         return Err(FloodgateError::UntrustedSource);
     }
     let plaintext = decrypt(settings, payload).ok_or(FloodgateError::InvalidPayload)?;
@@ -243,7 +243,7 @@ mod tests {
     fn settings(key: [u8; 16]) -> FloodgateSettings {
         FloodgateSettings {
             cipher: Aes128Gcm::new_from_slice(&key).unwrap(),
-            trusted_peers: Box::new([peer()]),
+            trusted_peers: Box::new([peer().into()]),
             username_prefix: ".".into(),
             replace_spaces: true,
             education: false,

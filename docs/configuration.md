@@ -76,7 +76,7 @@ Use `--set key.path=value` for keys without a dedicated environment variable.
 | `HOLLOW_FORWARDING_TOKENS` | `infoForwarding.tokens` | Comma or newline separated; `@file` supported |
 | `HOLLOW_FLOODGATE_ENABLE` | `floodgate.enable` | Authenticate Geyser and Floodgate handshakes, default `false` |
 | `HOLLOW_FLOODGATE_KEY_FILE` | `floodgate.keyFile` | Floodgate's raw `key.pem` path, relative to the config file directory or absolute |
-| `HOLLOW_FLOODGATE_TRUSTED_PEERS` | `floodgate.trustedPeers` | Comma- or newline-separated proxy IP addresses |
+| `HOLLOW_FLOODGATE_TRUSTED_PEERS` | `floodgate.trustedPeers` | Comma- or newline-separated proxy IP addresses or CIDR ranges (e.g. `172.20.0.0/16`) |
 | `HOLLOW_FLOODGATE_USERNAME_PREFIX` | `floodgate.usernamePrefix` | Default `.` |
 | `HOLLOW_FLOODGATE_REPLACE_SPACES` | `floodgate.replaceSpaces` | Replace spaces with `_`, default `true` |
 | `HOLLOW_FLOODGATE_EDUCATION` | `floodgate.education` | Accept EduGeyser / EduFloodgate handshakes, default `false` |
