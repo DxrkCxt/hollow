@@ -15,6 +15,8 @@ use crate::ByteMessage;
 use crate::byte_message::{peek_var_int, put_var_int};
 
 const LENGTH_PREFIX_MAX: usize = 5;
+const DEFAULT_MAX_UNCOMPRESSED: usize = 16 * 1024 * 1024;
+const INFLATE_CHUNK_MIN: usize = 4096;
 
 /// Encode a dynamic packet over space reserved for its frame and compression headers.
 pub fn encode_frame(threshold: i32, level: u32, encode: impl FnOnce(&mut ByteMessage)) -> Bytes {
@@ -114,9 +116,14 @@ fn read_header(frame: &[u8], max_uncompressed: i32) -> Result<(usize, usize), St
         return Err("empty compression payload".into());
     }
     let payload_len = if expected == 0 { wire_len } else { expected };
-    if max_uncompressed > 0 && payload_len > max_uncompressed as usize {
+    let limit = if max_uncompressed > 0 {
+        max_uncompressed as usize
+    } else {
+        DEFAULT_MAX_UNCOMPRESSED
+    };
+    if payload_len > limit {
         return Err(format!(
-            "uncompressed packet too big: {payload_len} > {max_uncompressed}"
+            "uncompressed packet too big: {payload_len} > {limit}"
         ));
     }
     Ok((expected, consumed))
@@ -124,12 +131,59 @@ fn read_header(frame: &[u8], max_uncompressed: i32) -> Result<(usize, usize), St
 
 fn inflate(input: &[u8], expected: usize) -> Result<BytesMut, String> {
     let mut decoder = Decompress::new(true);
-    let mut out = BytesMut::zeroed(expected);
-    let status = decoder
-        .decompress(input, &mut out, FlushDecompress::Finish)
-        .map_err(|error| format!("zlib inflate: {error}"))?;
+    let mut out = Vec::with_capacity(expected.min(INFLATE_CHUNK_MIN));
+    let mut consumed = 0usize;
+    loop {
+        let remaining = expected - out.len();
+        if remaining > 0 {
+            let grow = remaining.min(INFLATE_CHUNK_MIN.max(out.len().min(65_536)));
+            out.reserve(grow);
+            let before_in = decoder.total_in();
+            let before_out = decoder.total_out();
+            let status = decoder
+                .decompress_vec(&input[consumed..], &mut out, FlushDecompress::None)
+                .map_err(|error| format!("zlib inflate: {error}"))?;
+            consumed = decoder.total_in() as usize;
+            if out.len() > expected {
+                return Err(format!(
+                    "zlib length mismatch: got {}, expected {expected}",
+                    out.len()
+                ));
+            }
+            if status == Status::StreamEnd {
+                break;
+            }
+            if decoder.total_in() == before_in && decoder.total_out() == before_out {
+                return Err(format!(
+                    "zlib length mismatch: got {}, expected {expected}",
+                    decoder.total_out()
+                ));
+            }
+        } else {
+            // Probe for trailing inflated bytes or zlib Adler32 trailer without allocating.
+            let mut extra = [0u8; 1];
+            let before_in = decoder.total_in();
+            let status = decoder
+                .decompress(&input[consumed..], &mut extra, FlushDecompress::None)
+                .map_err(|error| format!("zlib inflate: {error}"))?;
+            consumed = decoder.total_in() as usize;
+            if decoder.total_out() != expected as u64 {
+                return Err(format!(
+                    "zlib length mismatch: got >{expected}, expected {expected}"
+                ));
+            }
+            if status == Status::StreamEnd {
+                break;
+            }
+            if decoder.total_in() == before_in {
+                return Err(format!(
+                    "zlib length mismatch: incomplete stream at {expected} bytes"
+                ));
+            }
+        }
+    }
     let actual = decoder.total_out();
-    if status != Status::StreamEnd || actual != expected as u64 {
+    if actual != expected as u64 {
         return Err(format!(
             "zlib length mismatch: got {actual}, expected {expected}"
         ));
@@ -137,7 +191,7 @@ fn inflate(input: &[u8], expected: usize) -> Result<BytesMut, String> {
     if decoder.total_in() != input.len() as u64 {
         return Err("trailing bytes after zlib stream".into());
     }
-    Ok(out)
+    Ok(BytesMut::from(out.as_slice()))
 }
 
 #[cfg(test)]
@@ -221,5 +275,19 @@ mod tests {
             });
             assert_eq!(encoded.as_ref(), frame(data, threshold, 1).as_slice());
         }
+    }
+
+    #[test]
+    fn large_compressed_payload_inflates_incrementally_and_rejects_deceptive_header() {
+        let payload: Vec<u8> = (0..100_000).map(|i| (i * 31 % 251) as u8).collect();
+        let wrapped = wrap(&payload, 256, 6);
+        let back = unwrap(&wrapped, 1 << 20).unwrap();
+        assert_eq!(back.as_ref(), payload.as_slice());
+
+        // Deceptive header claiming 16 MiB with 2 bytes of garbage must error quickly without OOM.
+        let mut fake = Vec::new();
+        put_var_int(&mut fake, 16 * 1024 * 1024);
+        fake.extend_from_slice(&[0x78, 0x9C, 0xFF, 0xFF]);
+        assert!(unwrap(&fake, 16 * 1024 * 1024).is_err());
     }
 }

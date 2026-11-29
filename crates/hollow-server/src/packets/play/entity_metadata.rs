@@ -13,8 +13,12 @@ pub struct PacketEntityMetadata {
 }
 
 impl PacketOut for PacketEntityMetadata {
-    fn encode(&self, buf: &mut ByteMessage, _version: Version) {
-        buf.write_var_int(self.entity_id);
+    fn encode(&self, buf: &mut ByteMessage, version: Version) {
+        if version.less(Version::V1_8) {
+            buf.write_i32(self.entity_id);
+        } else {
+            buf.write_var_int(self.entity_id);
+        }
         buf.write_bytes(&self.entries);
     }
 
@@ -81,17 +85,30 @@ fn types(version: Version) -> Types {
             vector3,
             quaternion,
         }
-    } else {
+    } else if version.more_or_equal(Version::V1_9) {
         Types {
             byte: 0,
             varint: 1,
-            boolean: 7,
+            boolean: 6,
+            opt_component: 3,
+            component: 3,
+            slot: 5,
+            float: 2,
+            vector3: 0,
+            quaternion: 0,
+        }
+    } else {
+        // 1.7–1.8: 0=byte, 1=short, 2=int, 3=float, 4=string, 5=slot
+        Types {
+            byte: 0,
+            varint: 2,
+            boolean: 0,
             opt_component: 4,
             component: 4,
             slot: 5,
-            float,
-            vector3,
-            quaternion,
+            float: 3,
+            vector3: 0,
+            quaternion: 0,
         }
     }
 }
@@ -127,7 +144,11 @@ impl MetaBuf {
 
     pub fn varint(&mut self, index: u8, value: i32) {
         self.header(index, self.types.varint);
-        self.buf.write_var_int(value);
+        if self.version.less(Version::V1_9) {
+            self.buf.write_i32(value);
+        } else {
+            self.buf.write_var_int(value);
+        }
     }
 
     pub fn float(&mut self, index: u8, value: f32) {
@@ -166,7 +187,7 @@ impl MetaBuf {
             let legacy = hollow_text::legacy::serialize_section(&component);
             if self.version.less(Version::V1_9) {
                 self.header(index, 4);
-                write_utf16(&mut self.buf, &legacy);
+                self.buf.write_string(&legacy);
             } else {
                 self.header(index, 3);
                 self.buf.write_string(&legacy);
@@ -211,17 +232,47 @@ impl MetaBuf {
     }
 }
 
-fn write_utf16(buf: &mut ByteMessage, s: &str) {
-    let units: Vec<u16> = s.encode_utf16().collect();
-    buf.write_u16(units.len() as u16);
-    for u in units {
-        buf.write_u16(u);
-    }
-}
-
 /// Invisible + custom-name-visible + no-gravity bits used by holograms.
 pub const FLAG_INVISIBLE: u8 = 0x20;
 pub const FLAG_GLOWING: u8 = 0x40;
+
+/// Displayed skin parts bitmask enabling cape + jacket + sleeves + pants + hat.
+pub const SKIN_PARTS_ALL: u8 = 0x7F;
+
+/// Metadata index of `DATA_PLAYER_MODE_CUSTOMISATION` (Displayed Skin Parts).
+/// Returns `None` on 1.7.x where outer skin layers did not exist.
+pub fn player_skin_parts_index(version: Version) -> Option<u8> {
+    if version.less(Version::V1_8) {
+        None
+    } else if version.less(Version::V1_9) {
+        Some(10)
+    } else if version.less(Version::V1_10) {
+        Some(12)
+    } else if version.less(Version::V1_14) {
+        Some(13)
+    } else if version.less(Version::V1_15) {
+        Some(15)
+    } else if version.less(Version::V1_17) {
+        Some(16)
+    } else if version.less(Version::V1_21_9) {
+        Some(17)
+    } else {
+        // 1.21.9+ moved model customization to Avatar index 16 (main hand is 15).
+        Some(16)
+    }
+}
+
+/// Build an entity-metadata packet enabling all outer skin layers (`0x7F`) on a
+/// player or NPC model, or `None` for 1.7.x clients.
+pub fn player_skin_parts(entity_id: i32, version: Version) -> Option<PacketEntityMetadata> {
+    let idx = player_skin_parts_index(version)?;
+    let mut meta = MetaBuf::new(version);
+    meta.byte(idx, SKIN_PARTS_ALL);
+    Some(PacketEntityMetadata {
+        entity_id,
+        entries: meta.finish(),
+    })
+}
 
 pub fn armor_stand_flag_index(version: Version) -> u8 {
     if version.less(Version::V1_9) {
@@ -281,5 +332,22 @@ mod tests {
         let bytes = m.finish();
         assert_eq!(bytes[0], 18);
         assert_eq!(bytes[1], 3);
+    }
+
+    #[test]
+    fn player_skin_parts_indices_match_protocol_versions() {
+        assert_eq!(player_skin_parts_index(Version::V1_7_6), None);
+        assert_eq!(player_skin_parts_index(Version::V1_8), Some(10));
+        assert_eq!(player_skin_parts_index(Version::V1_9_4), Some(12));
+        assert_eq!(player_skin_parts_index(Version::V1_13_2), Some(13));
+        assert_eq!(player_skin_parts_index(Version::V1_14_4), Some(15));
+        assert_eq!(player_skin_parts_index(Version::V1_16_4), Some(16));
+        assert_eq!(player_skin_parts_index(Version::V1_21_7), Some(17));
+        assert_eq!(player_skin_parts_index(Version::V1_21_9), Some(16));
+        assert_eq!(player_skin_parts_index(Version::V26_3), Some(16));
+
+        let pkt = player_skin_parts(42, Version::V1_21_9).unwrap();
+        assert_eq!(pkt.entity_id, 42);
+        assert_eq!(pkt.entries, vec![16, 0, SKIN_PARTS_ALL, 0xFF]);
     }
 }

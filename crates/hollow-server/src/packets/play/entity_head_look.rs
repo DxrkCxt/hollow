@@ -12,8 +12,12 @@ pub struct PacketEntityHeadLook {
 }
 
 impl PacketOut for PacketEntityHeadLook {
-    fn encode(&self, buf: &mut ByteMessage, _version: Version) {
-        buf.write_var_int(self.entity_id);
+    fn encode(&self, buf: &mut ByteMessage, version: Version) {
+        if version.less(Version::V1_8) {
+            buf.write_i32(self.entity_id);
+        } else {
+            buf.write_var_int(self.entity_id);
+        }
         buf.write_u8(to_angle(self.yaw));
     }
 

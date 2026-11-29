@@ -23,7 +23,16 @@ impl PacketOut for PacketSpawnPlayer {
     fn encode(&self, buf: &mut ByteMessage, version: Version) {
         buf.write_var_int(self.entity_id);
         if version.less(Version::V1_8) {
+            let uuid_str = if version.more_or_equal(Version::V1_7_6) {
+                self.uuid.hyphenated().to_string()
+            } else {
+                self.uuid.simple().to_string()
+            };
+            buf.write_string(&uuid_str);
             buf.write_string(&self.name);
+            if version.more_or_equal(Version::V1_7_6) {
+                buf.write_var_int(0); // property count
+            }
             write_fixed_pos(buf, self.x, self.y, self.z);
             buf.write_u8(to_angle(self.yaw));
             buf.write_u8(to_angle(self.pitch));
@@ -44,8 +53,10 @@ impl PacketOut for PacketSpawnPlayer {
         if version.less(Version::V1_15) {
             if version.less(Version::V1_9) {
                 buf.write_i16(0);
+                buf.write_u8(0x7F); // 1.8 metadata terminator
+            } else {
+                buf.write_u8(0xFF); // 1.9–1.14 metadata terminator
             }
-            buf.write_u8(0xFF); // metadata terminator (1.8+)
         }
         // 1.15–1.20.1: no metadata on this packet
     }

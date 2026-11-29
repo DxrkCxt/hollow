@@ -22,6 +22,16 @@ impl PacketOut for PacketOpenScreen {
         if version.more_or_equal(Version::V1_14) {
             buf.write_var_int(rows - 1); // generic_9xN
             hollow_text::write_component(buf, &self.title, version);
+        } else if version.less(Version::V1_8) {
+            // 1.7: inventory_type (0 = chest), legacy title (max 32 chars), slot count, use_provided_title
+            buf.write_u8(0);
+            let title: String = hollow_text::legacy::serialize_section(&self.title)
+                .chars()
+                .take(32)
+                .collect();
+            buf.write_string(&title);
+            buf.write_u8((rows * 9) as u8);
+            buf.write_bool(true);
         } else {
             buf.write_string("minecraft:chest");
             hollow_text::write_component(buf, &self.title, version);

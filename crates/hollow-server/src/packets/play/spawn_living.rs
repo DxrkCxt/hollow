@@ -34,7 +34,6 @@ impl PacketOut for PacketSpawnLiving {
             buf.write_u8(to_angle(self.yaw));
             buf.write_u8(to_angle(self.pitch));
             buf.write_u8(to_angle(self.yaw));
-            buf.write_var_int(0);
             buf.write_i16(0);
             buf.write_i16(0);
             buf.write_i16(0);

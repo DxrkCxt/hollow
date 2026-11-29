@@ -134,7 +134,13 @@ fn array_to_tag(arr: &[Value]) -> NbtTag {
     match list_type {
         None | Some(NType::End) => NbtTag::List(Vec::new()),
         Some(NType::Byte) => {
-            let bytes: Vec<u8> = arr.iter().map(|v| v.as_i64().unwrap_or(0) as u8).collect();
+            let bytes: Vec<u8> = arr
+                .iter()
+                .map(|v| match v {
+                    Value::Bool(b) => u8::from(*b),
+                    _ => v.as_i64().unwrap_or(0) as u8,
+                })
+                .collect();
             NbtTag::ByteArray(Bytes::from(bytes))
         }
         Some(NType::Int) => {

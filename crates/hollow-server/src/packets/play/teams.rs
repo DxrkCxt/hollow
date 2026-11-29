@@ -152,7 +152,11 @@ fn write_team_info(
 
 fn write_legacy_affix(buf: &mut ByteMessage, component: &Component, max_chars: usize) {
     let s = hollow_text::legacy::serialize_section(component);
-    let s: String = s.chars().take(max_chars).collect();
+    let mut taken: Vec<char> = s.chars().take(max_chars).collect();
+    if taken.last() == Some(&'\u{00a7}') {
+        taken.pop();
+    }
+    let s: String = taken.into_iter().collect();
     buf.write_string(&s);
 }
 
@@ -163,8 +167,10 @@ fn write_members(buf: &mut ByteMessage, members: &[String], version: Version) {
         buf.write_var_int(members.len() as i32);
     }
     for m in members {
-        let s: String = if version.less(Version::V1_18) {
+        let s: String = if version.less(Version::V1_8) {
             m.chars().take(16).collect()
+        } else if version.less(Version::V1_18) {
+            m.chars().take(40).collect()
         } else {
             m.clone()
         };

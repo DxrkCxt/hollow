@@ -72,6 +72,13 @@ impl PacketOut for PacketScoreboardObjective {
     fn encode(&self, buf: &mut ByteMessage, version: Version) {
         let name = truncate_name(&self.name, version);
         buf.write_string(&name);
+        if version.less(Version::V1_8) {
+            let s = hollow_text::legacy::serialize_section(&self.display_name);
+            let s: String = s.chars().take(32).collect();
+            buf.write_string(&s);
+            buf.write_u8(self.mode.byte());
+            return;
+        }
         buf.write_u8(self.mode.byte());
         if matches!(self.mode, ObjectiveMode::Remove) {
             return;
@@ -182,15 +189,20 @@ impl PacketOut for PacketUpdateScore {
         } else {
             ACTION_CREATE_OR_UPDATE
         });
+        if version.less(Version::V1_8) {
+            if self.remove {
+                return;
+            }
+            buf.write_string(&truncate_name(&self.objective, version));
+            buf.write_i32(self.value);
+            return;
+        }
+        // 1.8–1.20.2 always include objectiveName, even on ACTION_REMOVE.
+        buf.write_string(&truncate_name(&self.objective, version));
         if self.remove {
             return;
         }
-        buf.write_string(&truncate_name(&self.objective, version));
-        if version.less(Version::V1_8) {
-            buf.write_i32(self.value);
-        } else {
-            buf.write_var_int(self.value);
-        }
+        buf.write_var_int(self.value);
     }
 
     fn kind(&self) -> PacketKind {

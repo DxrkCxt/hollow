@@ -119,14 +119,25 @@ fn write_display_nbt(
 ) {
     use crab_nbt::{NbtCompound, NbtTag};
     let mut display = NbtCompound::new();
-    let name_json = component_json(&ph.apply(name), version);
+    let name_val = if version.less(Version::V1_13) {
+        component_legacy(&ph.apply(name))
+    } else {
+        component_json(&ph.apply(name), version)
+    };
     display
         .child_tags
-        .push(("Name".into(), NbtTag::String(name_json)));
+        .push(("Name".into(), NbtTag::String(name_val)));
     if !lore.is_empty() {
         let lines: Vec<NbtTag> = lore
             .iter()
-            .map(|l| NbtTag::String(component_json(&ph.apply(l), version)))
+            .map(|l| {
+                let s = if version.less(Version::V1_14) {
+                    component_legacy(&ph.apply(l))
+                } else {
+                    component_json(&ph.apply(l), version)
+                };
+                NbtTag::String(s)
+            })
             .collect();
         display
             .child_tags
@@ -135,7 +146,29 @@ fn write_display_nbt(
     let mut root = NbtCompound::new();
     root.child_tags
         .push(("display".into(), NbtTag::Compound(display)));
+    if version.less(Version::V1_8) {
+        use flate2::{Compression, write::GzEncoder};
+        use std::io::Write as _;
+        let mut raw = ByteMessage::new();
+        raw.write_compound_tag(&root, version);
+        let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
+        if gz.write_all(raw.as_read_slice()).is_ok()
+            && let Ok(compressed) = gz.finish()
+            && compressed.len() <= i16::MAX as usize
+        {
+            buf.write_i16(compressed.len() as i16);
+            buf.write_bytes(&compressed);
+        } else {
+            buf.write_i16(-1);
+        }
+        return;
+    }
     buf.write_compound_tag(&root, version);
+}
+
+fn component_legacy(text: &str) -> String {
+    let c: Component = hollow_text::parse(text);
+    hollow_text::legacy::serialize_section(&c)
 }
 
 fn component_json(text: &str, version: Version) -> String {

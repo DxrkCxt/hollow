@@ -117,7 +117,7 @@ impl PacketOut for PacketLogin {
                 // Dimension name (world name)
                 buf.write_namespaced_key(&self.dimension.key().to_string());
             }
-        } else if version.more_or_equal(Version::V1_9) {
+        } else if version.more_or_equal(Version::V1_9_1) {
             buf.write_i32(self.dimension.legacy_dimension_id());
         } else {
             buf.write_i8(self.dimension.legacy_dimension_id() as i8);
@@ -160,9 +160,9 @@ impl PacketOut for PacketLogin {
             buf.write_bool(self.reduced_debug_info);
         }
 
-        // Enable respawn screen / normal respawn (1.15+)
+        // Enable respawn screen (1.15+)
         if version.more_or_equal(Version::V1_15) {
-            buf.write_bool(self.normal_respawn);
+            buf.write_bool(self.enable_respawn_screen);
         }
 
         // 1.20.2+ block

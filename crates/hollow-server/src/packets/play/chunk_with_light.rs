@@ -174,6 +174,9 @@ impl PacketChunkWithLight {
         version: Version,
         world: &hollow_world::SchematicWorld,
     ) {
+        let index = version as usize;
+        let min_y = self.min_y[index];
+        let max_y = min_y + self.sections[index] * 16;
         let min_x = i64::from(self.x) * 16;
         let min_z = i64::from(self.z) * 16;
         let ents: Vec<_> = world
@@ -181,13 +184,16 @@ impl PacketChunkWithLight {
             .iter()
             .filter_map(|e| {
                 let (x, z) = (i64::from(e.x), i64::from(e.z));
-                if !(min_x..min_x + 16).contains(&x) || !(min_z..min_z + 16).contains(&z) {
+                if !(min_x..min_x + 16).contains(&x)
+                    || !(min_z..min_z + 16).contains(&z)
+                    || !(min_y..max_y).contains(&e.y)
+                {
                     return None;
                 }
                 let id = if version.more_or_equal(Version::V26_3) {
                     hollow_world::block_palette::block_entity_id(&e.id, version)?
                 } else {
-                    block_entity_type(&e.id, version)
+                    block_entity_type(&e.id, version)?
                 };
                 Some((e, id))
             })
@@ -199,7 +205,9 @@ impl PacketChunkWithLight {
             buf.write_u8((lx << 4) | lz);
             buf.write_i16(e.y as i16);
             buf.write_var_int(id);
-            buf.write_compound_tag(e.data(), version);
+            let mut clean = e.data().clone();
+            clean.child_tags.retain(|(k, _)| k != "Pos" && k != "Id");
+            buf.write_compound_tag(&clean, version);
         }
     }
 
@@ -500,15 +508,26 @@ fn pack_bits(
     out
 }
 
-fn block_entity_type(id: &str, version: Version) -> i32 {
+fn block_entity_type(id: &str, version: Version) -> Option<i32> {
     let name = id.trim_start_matches("minecraft:").to_ascii_lowercase();
-    let sign = name.contains("sign");
-    if version.more_or_equal(Version::V1_21_2) {
-        if sign { 8 } else { 0 }
-    } else if sign {
-        7
-    } else {
-        0
+    match name.as_str() {
+        "furnace" => Some(0),
+        "chest" => Some(1),
+        "trapped_chest" => Some(2),
+        "ender_chest" => Some(3),
+        "jukebox" => Some(4),
+        "dispenser" => Some(5),
+        "dropper" => Some(6),
+        "sign" => Some(7),
+        "hanging_sign" if version.more_or_equal(Version::V1_19_3) => Some(8),
+        "skull" => Some(if version.more_or_equal(Version::V1_21_2) {
+            16
+        } else if version.more_or_equal(Version::V1_19_3) {
+            15
+        } else {
+            14
+        }),
+        _ => None,
     }
 }
 

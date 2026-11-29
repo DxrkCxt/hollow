@@ -28,11 +28,11 @@ impl PacketOut for PacketSpawnEntity {
         buf.write_f64(self.x);
         buf.write_f64(self.y);
         buf.write_f64(self.z);
-        // 26.1+: velocity is LpVec3 *before* the angles. Writing the old
+        // 1.21.9+: velocity is LpVec3 *before* the angles. Writing the old
         // pitch/yaw/floats here leaves a trail of 0x00 bytes; the client
         // reads those as bundle_delimiter and waits forever for the bundle
         // to close ("Joining world...").
-        if version.more_or_equal(Version::V26_1) {
+        if version.more_or_equal(Version::V1_21_9) {
             write_lp_vec3(buf, 0.0, 0.0, 0.0);
             buf.write_u8(to_angle(self.pitch));
             buf.write_u8(to_angle(self.yaw));
@@ -44,15 +44,9 @@ impl PacketOut for PacketSpawnEntity {
         buf.write_u8(to_angle(self.yaw));
         buf.write_u8(to_angle(self.head_yaw));
         buf.write_var_int(0); // data
-        if version.less(Version::V1_21_9) {
-            buf.write_i16(0);
-            buf.write_i16(0);
-            buf.write_i16(0);
-        } else {
-            buf.write_f32(0.0);
-            buf.write_f32(0.0);
-            buf.write_f32(0.0);
-        }
+        buf.write_i16(0);
+        buf.write_i16(0);
+        buf.write_i16(0);
     }
 
     fn kind(&self) -> PacketKind {
@@ -72,12 +66,14 @@ pub fn player_entity_type(version: Version) -> i32 {
         151
     } else if version.more_or_equal(Version::V1_21_6) {
         149
-    } else if version.more_or_equal(Version::V1_21_5) {
+    } else if version.more_or_equal(Version::V1_21_4) {
         148
     } else if version.more_or_equal(Version::V1_21_2) {
         147
     } else if version.more_or_equal(Version::V1_20_5) {
         128
+    } else if version.more_or_equal(Version::V1_20_3) {
+        124
     } else {
         122
     }
@@ -170,10 +166,19 @@ mod tests {
     }
 
     #[test]
-    fn v1_21_9_still_writes_float_velocity_after_data() {
-        let mut buf = ByteMessage::new();
-        pkt().encode(&mut buf, Version::V1_21_9);
-        let bytes = buf.as_read_slice();
-        assert!(bytes.len() > 16 + 24 + 4 + 12);
+    fn v1_21_9_writes_lpvec3_before_angles_and_v1_21_7_writes_short_velocity() {
+        let mut modern = ByteMessage::new();
+        pkt().encode(&mut modern, Version::V1_21_9);
+        let mut v26 = ByteMessage::new();
+        pkt().encode(&mut v26, Version::V26_2);
+        assert_eq!(modern.as_read_slice(), v26.as_read_slice());
+
+        let mut legacy = ByteMessage::new();
+        pkt().encode(&mut legacy, Version::V1_21_7);
+        // 1.21.7 writes 3x i16 (6 bytes) velocity after data instead of 1-byte LpVec3(0).
+        assert_eq!(
+            legacy.as_read_slice().len(),
+            modern.as_read_slice().len() + 5
+        );
     }
 }

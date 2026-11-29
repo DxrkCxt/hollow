@@ -43,7 +43,8 @@ impl PacketPlayerPositionAndLook {
         buf.write_f32(self.pitch);
 
         if version.more_or_equal(Version::V1_8) {
-            buf.write_u8(0x08);
+            // All axes absolute (0x08 would make yaw relative).
+            buf.write_u8(0x00);
         } else {
             buf.write_bool(true);
         }

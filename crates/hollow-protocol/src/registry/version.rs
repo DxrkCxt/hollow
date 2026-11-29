@@ -19,9 +19,9 @@ macro_rules! versions {
                 match self { $(Version::$variant => $name),* }
             }
 
-            /// Resolve a protocol number. ViaVersion's negative numbers use the latest version.
+            /// Resolve a protocol number. ViaVersion's `-1` uses the latest version.
             pub fn of(protocol_number: i32) -> Version {
-                if protocol_number < 0 {
+                if protocol_number == -1 {
                     return Self::max();
                 }
                 match protocol_number {
