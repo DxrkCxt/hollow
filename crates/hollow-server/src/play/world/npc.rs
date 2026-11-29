@@ -6,6 +6,7 @@ use hollow_protocol::uuid_util;
 
 use crate::connection::ClientConnection;
 use crate::packets::play::entity_head_look::PacketEntityHeadLook;
+use crate::packets::play::entity_metadata::player_skin_parts;
 use crate::packets::play::player_info::PacketPlayerInfo;
 use crate::packets::play::spawn_entity::{PacketSpawnEntity, player_entity_type};
 use crate::packets::play::spawn_player::PacketSpawnPlayer;
@@ -28,7 +29,7 @@ fn spawn_one(conn: &ClientConnection, npc: &Npc, ph: &Placeholders) {
         }
         s
     };
-    let uuid = uuid_util::offline_mode_uuid(&name);
+    let uuid = uuid_util::offline_mode_uuid(&format!("hollow-npc:{}:{name}", npc.entity_id));
     let properties = skin_properties(npc);
     let version = conn.version();
 
@@ -70,6 +71,9 @@ fn spawn_one(conn: &ClientConnection, npc: &Npc, ph: &Placeholders) {
         entity_id: npc.entity_id,
         yaw: npc.yaw,
     });
+    if let Some(skin_meta) = player_skin_parts(npc.entity_id, version) {
+        conn.send_packet(&skin_meta);
+    }
 }
 
 fn skin_properties(npc: &Npc) -> Vec<ProfileProperty> {

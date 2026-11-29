@@ -5,6 +5,7 @@ use hollow_protocol::registry::Version;
 use crate::connection::ClientConnection;
 use crate::packets::play::close_screen::PacketCloseScreen;
 use crate::packets::play::open_screen::PacketOpenScreen;
+use crate::packets::play::set_slot::PacketSetSlot;
 use crate::packets::play::window_items::PacketWindowItems;
 use crate::placeholders::Placeholders;
 use crate::play::actions;
@@ -31,7 +32,7 @@ pub fn open(conn: &ClientConnection, menu_id: &str, ph: &Placeholders) {
 
 pub fn close(conn: &ClientConnection) {
     let had = conn.shared.open_menu.lock().unwrap().take();
-    if had.is_some() && conn.version().more_or_equal(Version::V1_8) {
+    if had.is_some() {
         conn.send_packet(&PacketCloseScreen {
             window_id: WINDOW_ID,
         });
@@ -57,10 +58,21 @@ pub fn handle_click(conn: &ClientConnection, window_id: i32, slot: i16) -> i32 {
         menu,
         placeholders: &ph,
     });
+    if conn.version().less(Version::V1_17_1) {
+        conn.send_packet(&PacketSetSlot {
+            window_id: -1,
+            slot: -1,
+            material: None,
+            amount: 0,
+            name: "",
+            lore: &[],
+            placeholders: &ph,
+        });
+    }
     if let Some(item) = menu.items.get(&slot) {
         actions::execute(conn, &item.on_click, &ph);
     }
-    menu.size
+    menu.rows() * 9
 }
 
 pub fn handle_close(conn: &ClientConnection, window_id: i32) {

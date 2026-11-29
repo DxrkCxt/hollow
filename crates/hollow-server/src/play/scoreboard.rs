@@ -209,9 +209,25 @@ impl RenderedLine<'_> {
 
     fn team_text(&self, version: Version) -> (Component, Component) {
         let right = self.right.as_deref();
-        let (prefix, suffix) = if version.less(Version::V1_13) {
-            split_legacy(&self.left, right)
-        } else if version.less(Version::V1_20_3) {
+        if version.less(Version::V1_13) {
+            let full_left = hollow_text::legacy::serialize_section(&hollow_text::parse(&self.left));
+            let (prefix, rest) = split_legacy_safe(&full_left, 16);
+            let suffix = if let Some(r) = right {
+                let full_right = hollow_text::legacy::serialize_section(&hollow_text::parse(r));
+                split_legacy_safe(&full_right, 16).0
+            } else if !rest.is_empty() {
+                let carry = last_legacy_color(&prefix);
+                let combined = format!("{carry}{rest}");
+                split_legacy_safe(&combined, 16).0
+            } else {
+                String::new()
+            };
+            return (
+                hollow_text::legacy::deserialize(&prefix.replace('\u{00a7}', "&")),
+                hollow_text::legacy::deserialize(&suffix.replace('\u{00a7}', "&")),
+            );
+        }
+        let (prefix, suffix) = if version.less(Version::V1_20_3) {
             (&*self.left, right.unwrap_or(""))
         } else {
             (&*self.left, "")
@@ -228,17 +244,45 @@ impl RenderedLine<'_> {
     }
 }
 
-fn split_legacy<'a>(left: &'a str, right: Option<&'a str>) -> (&'a str, &'a str) {
-    let (prefix, rest) = split_at_char(left, 16);
-    (prefix, split_at_char(right.unwrap_or(rest), 16).0)
+/// Split a `§`-formatted legacy string at up to `max_chars` without cutting a `§x` pair in half.
+fn split_legacy_safe(text: &str, max_chars: usize) -> (String, String) {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_chars {
+        return (text.to_string(), String::new());
+    }
+    let mut split = max_chars;
+    if split > 0 && chars[split - 1] == '\u{00a7}' {
+        split -= 1;
+    }
+    (
+        chars[..split].iter().collect(),
+        chars[split..].iter().collect(),
+    )
 }
 
-fn split_at_char(text: &str, count: usize) -> (&str, &str) {
-    let boundary = text
-        .char_indices()
-        .nth(count)
-        .map_or(text.len(), |(index, _)| index);
-    text.split_at(boundary)
+/// Extract the active legacy `§` color/formatting codes at the end of `prefix` so
+/// 1.7–1.12 suffixes preserve formatting across the `§0§x` holder entry.
+fn last_legacy_color(prefix: &str) -> String {
+    let chars: Vec<char> = prefix.chars().collect();
+    let mut color = String::new();
+    let mut i = 0;
+    while i + 1 < chars.len() {
+        if chars[i] == '\u{00a7}' {
+            let code = chars[i + 1].to_ascii_lowercase();
+            if code.is_ascii_hexdigit() || code == 'r' {
+                color.clear();
+                color.push('\u{00a7}');
+                color.push(code);
+            } else if "klmno".contains(code) {
+                color.push('\u{00a7}');
+                color.push(code);
+            }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    color
 }
 
 fn select_board<'a>(
@@ -279,7 +323,7 @@ pub fn expand(ph: &Placeholders, input: &str) -> String {
 }
 
 fn expand_text<'a>(ph: &Placeholders, input: &'a str) -> Cow<'a, str> {
-    let bridged = tab_tokens_to_braces(input);
+    let bridged = tab_tokens_to_braces(input, ph);
     if bridged.contains('{') {
         Cow::Owned(ph.apply(&bridged))
     } else {
@@ -287,37 +331,66 @@ fn expand_text<'a>(ph: &Placeholders, input: &'a str) -> Cow<'a, str> {
     }
 }
 
-fn tab_tokens_to_braces(input: &str) -> Cow<'_, str> {
+fn tab_tokens_to_braces<'a>(input: &'a str, ph: &Placeholders) -> Cow<'a, str> {
     if !input.contains('%') {
         return Cow::Borrowed(input);
     }
-    const TOKENS: &[(&str, &str)] = &[
-        ("%player%", "{player}"),
-        ("%username%", "{username}"),
-        ("%name%", "{name}"),
-        ("%nick%", "{nick}"),
-        ("%online%", "{online}"),
-        ("%max%", "{max}"),
-        ("%ping%", "{ping}"),
-        ("%uuid%", "{uuid}"),
-        ("%version%", "{version}"),
-        ("%address%", "{address}"),
-        ("%prefix%", "{prefix}"),
-        ("%suffix%", "{suffix}"),
-        ("%group%", "{group}"),
-        ("%weight%", "{weight}"),
-        ("%date%", "{date}"),
-        ("%time%", "{time}"),
-        ("%player-version-id%", "{player-version-id}"),
-        ("%world%", "{world}"),
-    ];
-    let mut out = Cow::Borrowed(input);
-    for &(from, to) in TOKENS {
-        if out.contains(from) {
-            out = Cow::Owned(out.replace(from, to));
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    let mut changed = false;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('%') else {
+            out.push('%');
+            out.push_str(after);
+            return if changed {
+                Cow::Owned(out)
+            } else {
+                Cow::Borrowed(input)
+            };
+        };
+        let key = &after[..end];
+        let is_known = matches!(
+            key,
+            "player"
+                | "username"
+                | "name"
+                | "nick"
+                | "online"
+                | "max"
+                | "ping"
+                | "uuid"
+                | "version"
+                | "address"
+                | "prefix"
+                | "suffix"
+                | "group"
+                | "weight"
+                | "date"
+                | "time"
+                | "player-version-id"
+                | "version-id"
+                | "protocol"
+                | "world"
+        ) || ph.extras.contains_key(key);
+        if is_known {
+            out.push('{');
+            out.push_str(key);
+            out.push('}');
+            changed = true;
+            rest = &after[end + 1..];
+        } else {
+            out.push('%');
+            rest = after;
         }
     }
-    out
+    out.push_str(rest);
+    if changed {
+        Cow::Owned(out)
+    } else {
+        Cow::Borrowed(input)
+    }
 }
 
 pub fn matches_condition(expr: &str, ph: &Placeholders, version: Version) -> bool {
@@ -345,11 +418,13 @@ fn eval_clause(clause: &str, ph: &Placeholders, version: Version) -> bool {
 }
 
 fn resolve_token(token: &str, ph: &Placeholders, version: Version) -> String {
-    let key = token
-        .trim()
-        .trim_matches('%')
-        .trim_matches('{')
-        .trim_matches('}');
+    let trimmed = token.trim();
+    let is_placeholder = (trimmed.starts_with('%') && trimmed.ends_with('%') && trimmed.len() >= 2)
+        || (trimmed.starts_with('{') && trimmed.ends_with('}') && trimmed.len() >= 2);
+    if !is_placeholder {
+        return trimmed.to_string();
+    }
+    let key = &trimmed[1..trimmed.len() - 1];
     match key {
         "player-version-id" | "version-id" | "protocol" => version.protocol_number().to_string(),
         "bedrock" => "false".into(),
@@ -358,7 +433,7 @@ fn resolve_token(token: &str, ph: &Placeholders, version: Version) -> String {
             let needle = format!("{{{other}}}");
             let expanded = ph.apply(&needle);
             if expanded == needle {
-                token.to_string()
+                trimmed.to_string()
             } else {
                 expanded
             }

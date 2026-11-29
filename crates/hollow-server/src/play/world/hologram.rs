@@ -112,7 +112,7 @@ fn spawn_item_display(conn: &ClientConnection, holo: &Hologram, ph: &Placeholder
         version,
         material,
         1,
-        &ph.apply(holo.line_texts().first().copied().unwrap_or("")),
+        holo.line_texts().first().copied().unwrap_or(""),
         &[],
         ph,
     );
@@ -194,6 +194,10 @@ fn write_display_common(meta: &mut MetaBuf, holo: &Hologram) {
 
 fn spawn_stands(conn: &ClientConnection, holo: &Hologram, ph: &Placeholders) {
     let version = conn.version();
+    // Armor stands did not exist in Minecraft 1.7.
+    if version.less(Version::V1_8) {
+        return;
+    }
     let lines = holo.line_texts();
     let n = lines.len().max(1);
     for (i, line) in lines.iter().enumerate() {
@@ -312,12 +316,18 @@ fn text_display_type(version: Version) -> i32 {
         132
     } else if version.more_or_equal(Version::V1_21_11) {
         131
+    } else if version.more_or_equal(Version::V1_21_9) {
+        128
+    } else if version.more_or_equal(Version::V1_21_6) {
+        126
     } else if version.more_or_equal(Version::V1_21_5) {
         125
     } else if version.more_or_equal(Version::V1_21_2) {
         124
     } else if version.more_or_equal(Version::V1_20_5) {
         105
+    } else if version.more_or_equal(Version::V1_20_3) {
+        101
     } else {
         100
     }
@@ -328,10 +338,16 @@ fn item_display_type(version: Version) -> i32 {
         73
     } else if version.more_or_equal(Version::V1_21_11) {
         72
+    } else if version.more_or_equal(Version::V1_21_9) {
+        71
+    } else if version.more_or_equal(Version::V1_21_6) {
+        70
     } else if version.more_or_equal(Version::V1_21_2) {
         69
     } else if version.more_or_equal(Version::V1_20_5) {
         59
+    } else if version.more_or_equal(Version::V1_20_3) {
+        56
     } else {
         55
     }

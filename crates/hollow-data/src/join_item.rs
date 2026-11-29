@@ -20,12 +20,14 @@ impl JoinItem {
     }
 }
 
-/// 0–8 hotbar, 9–35 main, 36–39 armor, 40 offhand (ItemJoin / Bukkit).
+/// 0–8 hotbar, 9–35 main, 36–39 armor (boots..helmet), 40 offhand (ItemJoin / Bukkit).
 pub fn bukkit_to_protocol(slot: i16) -> i16 {
     match slot {
         0..=8 => 36 + slot,
         9..=35 => slot,
-        36..=39 => 5 + (slot - 36),
+        // Bukkit 36=boots, 37=leggings, 38=chestplate, 39=helmet;
+        // Protocol window 0: 5=helmet, 6=chestplate, 7=leggings, 8=boots.
+        36..=39 => 8 - (slot - 36),
         40 => 45,
         other => other,
     }
@@ -36,7 +38,7 @@ pub fn protocol_to_bukkit(slot: i16) -> i16 {
     match slot {
         36..=44 => slot - 36,
         45 => 40,
-        5..=8 => 36 + (slot - 5),
+        5..=8 => 39 - (slot - 5),
         other => other,
     }
 }

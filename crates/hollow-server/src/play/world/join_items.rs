@@ -161,9 +161,13 @@ pub(crate) fn handle_inv_action(
 }
 
 fn restore_slot(conn: &ClientConnection, item: &JoinItem) {
+    let slot = item.protocol_slot();
+    if slot == 45 && conn.version().less(Version::V1_9) {
+        return;
+    }
     conn.send_packet(&PacketSetSlot {
         window_id: 0,
-        slot: item.protocol_slot(),
+        slot,
         material: Some(&item.material),
         amount: item.amount,
         name: &item.name,

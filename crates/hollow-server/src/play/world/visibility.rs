@@ -13,6 +13,7 @@ use crate::connection::PlayerPose;
 use crate::connection::client_connection::ConnShared;
 use crate::packets::play::destroy_entities::PacketDestroyEntities;
 use crate::packets::play::entity_head_look::PacketEntityHeadLook;
+use crate::packets::play::entity_metadata::player_skin_parts;
 use crate::packets::play::player_info::PacketPlayerInfo;
 use crate::packets::play::spawn_entity::{PacketSpawnEntity, player_entity_type};
 use crate::packets::play::spawn_player::{PacketSpawnPlayer, to_angle};
@@ -174,6 +175,9 @@ fn spawn_remote(viewer: &ConnShared, subject: &ConnShared, tab_self: bool, game_
         entity_id: eid,
         yaw: pose.yaw,
     });
+    if let Some(skin_meta) = player_skin_parts(eid, version) {
+        viewer.send_packet(&skin_meta);
+    }
 }
 
 fn update_pose(conn: &ClientConnection, force: bool, update: impl FnOnce(&mut PlayerPose)) {

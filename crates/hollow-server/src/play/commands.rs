@@ -48,7 +48,7 @@ pub fn handle(conn: &ClientConnection, raw: &str) {
         }
         return;
     }
-    if alias_matches(&cfg.scoreboard.toggle_command, name) {
+    if cfg.scoreboard.enable && alias_matches(&cfg.scoreboard.toggle_command, name) {
         let visible = crate::play::scoreboard::toggle(conn);
         let msg = if visible {
             "<gray>Scoreboard <green>shown"
@@ -64,13 +64,14 @@ pub fn handle(conn: &ClientConnection, raw: &str) {
 }
 
 fn alias_matches(configured: &str, got: &str) -> bool {
-    let alias = configured.trim();
+    let alias = configured.trim().trim_start_matches('/');
     !alias.is_empty() && alias.eq_ignore_ascii_case(got)
 }
 
 fn toggle_fly(conn: &ClientConnection) {
-    conn.shared.can_fly.store(true, Ordering::Relaxed);
-    conn.shared.flying.fetch_xor(true, Ordering::Relaxed);
+    let was_flying = conn.shared.flying.fetch_xor(true, Ordering::Relaxed);
+    let now_flying = !was_flying;
+    conn.shared.can_fly.store(now_flying, Ordering::Relaxed);
     send_flight_abilities(conn);
 }
 
@@ -134,7 +135,7 @@ fn transfer_host(raw: &str) -> Option<&str> {
             .bytes()
             .all(|byte| byte.is_ascii_digit() || byte == b'.')
     {
-        return name.parse::<Ipv4Addr>().is_ok().then_some(raw);
+        return (!raw.ends_with('.') && name.parse::<Ipv4Addr>().is_ok()).then_some(raw);
     }
 
     (name.len() <= 253
@@ -151,31 +152,38 @@ fn transfer_host(raw: &str) -> Option<&str> {
 }
 
 pub(crate) fn declare_packet(config: &HollowConfig) -> PacketDeclareCommands {
-    let name = config.cmd_fly_speed.trim();
+    let name = config.cmd_fly_speed.trim().trim_start_matches('/');
     let float_command = (!name.is_empty()).then(|| FloatCommand {
         name: name.to_owned(),
         argument: "speed",
         min: MIN_FLY_SPEED,
         max: MAX_FLY_SPEED,
     });
+    let transfer = config.cmd_transfer.trim().trim_start_matches('/');
     PacketDeclareCommands {
         commands: declared(config),
         float_command,
-        transfer_command: (!config.cmd_transfer.trim().is_empty())
-            .then(|| config.cmd_transfer.trim().to_owned()),
+        transfer_command: (!transfer.is_empty()).then(|| transfer.to_owned()),
     }
 }
 
 pub fn declared(config: &HollowConfig) -> Vec<String> {
     let mut out = Vec::new();
-    if !config.cmd_spawn.trim().is_empty() {
-        out.push(config.cmd_spawn.trim().to_string());
+    let spawn = config.cmd_spawn.trim().trim_start_matches('/');
+    if !spawn.is_empty() {
+        out.push(spawn.to_string());
     }
-    if !config.cmd_fly.trim().is_empty() {
-        out.push(config.cmd_fly.trim().to_string());
+    let fly = config.cmd_fly.trim().trim_start_matches('/');
+    if !fly.is_empty() {
+        out.push(fly.to_string());
     }
-    if config.scoreboard.enable && !config.scoreboard.toggle_command.trim().is_empty() {
-        out.push(config.scoreboard.toggle_command.trim().to_string());
+    let toggle = config
+        .scoreboard
+        .toggle_command
+        .trim()
+        .trim_start_matches('/');
+    if config.scoreboard.enable && !toggle.is_empty() {
+        out.push(toggle.to_string());
     }
     out
 }

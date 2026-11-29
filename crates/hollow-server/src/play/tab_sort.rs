@@ -20,7 +20,8 @@ use hollow_protocol::registry::{State, Version};
 
 const TEAM_NAME_LENGTH: usize = 16;
 const DEFAULT_NUMBER: f64 = (i32::MAX / 2) as f64;
-const NUMERIC_BASE: u32 = 0xFFFE; // Character.MAX_VALUE - 1
+/// Valid BMP scalar digits excluding NUL (`0x0000`), `'\\'`, and UTF-16 surrogates (`0xD800..=0xDFFF`).
+const NUMERIC_BASE: u32 = 0xF7FD; // 63485
 
 const DEFAULT_SORTING_TYPES: &[&str] = &["LUCKPERMS_WEIGHT", "PLACEHOLDER_A_TO_Z:%player%"];
 
@@ -58,14 +59,25 @@ impl ScoreboardTeams {
         }
     }
 
-    /// TAB short team name (≤16 chars), unique against `used`.
+    /// TAB short team name (≤16 UTF-16 code units), unique against `used`.
     pub fn team_name(&self, ctx: &SortCtx<'_>, used: &HashSet<String>) -> String {
         let mut short = String::new();
         for ty in &self.types {
             short.push_str(&ty.chars(ctx, self.case_sensitive));
         }
-        if short.chars().count() >= TEAM_NAME_LENGTH {
-            short = short.chars().take(TEAM_NAME_LENGTH - 1).collect();
+        let max_units = TEAM_NAME_LENGTH - 1;
+        if short.encode_utf16().count() > max_units {
+            let mut trimmed = String::new();
+            let mut units = 0usize;
+            for ch in short.chars() {
+                let len = ch.len_utf16();
+                if units + len > max_units {
+                    break;
+                }
+                trimmed.push(ch);
+                units += len;
+            }
+            short = trimmed;
         }
         unique_team(&short, used)
     }
@@ -331,37 +343,48 @@ fn invert_az(s: &str) -> String {
         .collect()
 }
 
-/// TAB `compressNumber`: three Java chars, base 65534, skip `'\\'`.
+/// TAB `compressNumber`: three monotonically ordered BMP chars, skipping NUL, `'\\'`, and surrogates.
 fn compress_number(number: f64) -> String {
-    let mut whole_part = number as i32;
-    let base = NUMERIC_BASE as i32;
-    let mut decimal = ((number - f64::from(whole_part)) * f64::from(base)) as u32;
-    if decimal >= u32::from(b'\\') {
-        decimal += 1;
-    }
-    let mut digits: Vec<char> = Vec::new();
+    let base = u64::from(NUMERIC_BASE);
+    let max_whole = base * base - 1;
+    let clamped = if number.is_finite() {
+        number.clamp(0.0, max_whole as f64)
+    } else if number.is_sign_positive() {
+        max_whole as f64
+    } else {
+        0.0
+    };
+    let mut whole_part = clamped.floor() as u64;
+    let frac = (clamped - whole_part as f64).clamp(0.0, 1.0);
+    let decimal = ((frac * (NUMERIC_BASE as f64)) as u32).min(NUMERIC_BASE - 1);
+    let mut digits: Vec<char> = Vec::with_capacity(3);
     while whole_part > 0 {
-        let mut digit = (whole_part % base) as u32;
-        if digit >= u32::from(b'\\') {
-            digit += 1;
-        }
-        digits.push(java_char(digit));
+        let digit = (whole_part % base) as u32;
+        digits.push(digit_to_char(digit));
         whole_part /= base;
     }
     digits.reverse();
     while digits.len() < 2 {
-        digits.insert(0, '\0');
+        digits.insert(0, digit_to_char(0));
     }
-    digits.push(java_char(decimal));
+    digits.push(digit_to_char(decimal));
     digits.into_iter().collect()
 }
 
-fn java_char(code: u32) -> char {
+fn digit_to_char(digit: u32) -> char {
+    let mut code = digit.min(NUMERIC_BASE - 1) + 1; // skip NUL (0x0000)
+    if code >= u32::from(b'\\') {
+        code += 1;
+    }
+    if code >= 0xD800 {
+        code += 0x0800; // skip UTF-16 surrogates 0xD800..=0xDFFF
+    }
     char::from_u32(code).unwrap_or('\u{FFFD}')
 }
 
 fn parse_double(s: &str) -> f64 {
-    s.replace(',', ".").parse().unwrap_or(0.0)
+    let v: f64 = s.replace(',', ".").parse().unwrap_or(0.0);
+    if v.is_finite() { v } else { 0.0 }
 }
 
 fn extra_lookup(extras: &HashMap<String, String>, key: &str) -> Option<String> {
@@ -439,6 +462,9 @@ pub fn refresh(conn: &ClientConnection) {
         }
         return;
     }
+    if !conn.server.config.player.tab_self {
+        return;
+    }
     let username = conn.shared.username().unwrap_or_default();
     let team = current.unwrap_or_else(|| "A".into());
     if let Some(old) = previous {
@@ -449,9 +475,7 @@ pub fn refresh(conn: &ClientConnection) {
     send_to_viewers(conn, true, |c| {
         c.send_packet(&PacketTeams::create(&team, &username));
     });
-    if conn.server.config.player.tab_self {
-        broadcast_player_info(conn);
-    }
+    broadcast_player_info(conn);
 }
 
 pub fn on_quit(conn: &ClientConnection) {
@@ -549,13 +573,15 @@ fn fake_team_name(conn: &ClientConnection) -> String {
 fn send_full_view(conn: &ClientConnection) {
     if conn.server.tab_teams.enable && conn.server.config.presentation.use_player_list {
         let fake = fake_team_name(conn);
-        let uname = conn
+        let uname: String = conn
             .server
             .config
             .presentation
             .player_list_username
-            .as_str();
-        conn.send_packet(&PacketTeams::create(&fake, uname));
+            .chars()
+            .take(16)
+            .collect();
+        conn.send_packet(&PacketTeams::create(&fake, &uname));
     }
     if conn.server.config.player.tab_self {
         for other in conn.server.connections.all_shared_arc().iter() {

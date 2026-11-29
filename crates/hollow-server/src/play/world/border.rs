@@ -17,7 +17,7 @@ pub(crate) fn on_move(conn: &ClientConnection, x: f64, z: f64) -> bool {
     let Some(border) = conn.server.config.world.border else {
         return false;
     };
-    if border.contains(x, z) || conn.version().less(Version::V1_8) {
+    if border.contains(x, z) {
         return false;
     }
     conn.teleport_to_spawn();

@@ -32,8 +32,13 @@ impl Placeholders {
         while let Some(start) = rest.find('{') {
             out.push_str(&rest[..start]);
             let after = &rest[start + 1..];
-            if let Some(end) = after.find('}') {
-                let key = &after[..end];
+            let Some(end) = after.find('}') else {
+                out.push('{');
+                out.push_str(after);
+                return out;
+            };
+            let key = &after[..end];
+            if !key.contains('{') {
                 let number = match key {
                     "max" if self.max > 0 => Some(self.max),
                     "online" => Some(self.online),
@@ -53,7 +58,11 @@ impl Placeholders {
                     _ => self.lookup(key),
                 };
                 if let Some(val) = value {
-                    out.push_str(val);
+                    if matches!(key, "player" | "username" | "name" | "nick") {
+                        escape_markup(val, &mut out);
+                    } else {
+                        out.push_str(val);
+                    }
                     rest = &after[end + 1..];
                     continue;
                 }
@@ -78,6 +87,15 @@ impl Placeholders {
             "world" => Some("lobby"),
             other => self.extras.get(other).map(String::as_str),
         }
+    }
+}
+
+fn escape_markup(raw: &str, out: &mut String) {
+    for ch in raw.chars() {
+        if matches!(ch, '<' | '>' | '\\') {
+            out.push('\\');
+        }
+        out.push(ch);
     }
 }
 

@@ -34,14 +34,41 @@ impl LuckPermsSettings {
         group: &str,
         weight: i32,
     ) -> String {
-        self.tab_format
-            .replace("{prefix}", prefix)
-            .replace("{suffix}", suffix)
-            .replace("{group}", group)
-            .replace("{weight}", &weight.to_string())
-            .replace("{player}", username)
-            .replace("{name}", username)
-            .replace("{username}", username)
+        // Single-pass token replacement prevents cascading re-expansion (e.g., prefix containing `{player}`).
+        let mut out = String::with_capacity(self.tab_format.len() + username.len() + prefix.len());
+        let mut rest = self.tab_format.as_str();
+        while let Some(start) = rest.find('{') {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + 1..];
+            let Some(end) = after.find('}') else {
+                out.push('{');
+                out.push_str(after);
+                return out;
+            };
+            let key = &after[..end];
+            match key {
+                "prefix" => out.push_str(prefix),
+                "suffix" => out.push_str(suffix),
+                "group" => out.push_str(group),
+                "weight" => out.push_str(&weight.to_string()),
+                "player" | "name" | "username" => {
+                    for ch in username.chars() {
+                        if matches!(ch, '<' | '>' | '\\') {
+                            out.push('\\');
+                        }
+                        out.push(ch);
+                    }
+                }
+                _ => {
+                    out.push('{');
+                    rest = after;
+                    continue;
+                }
+            }
+            rest = &after[end + 1..];
+        }
+        out.push_str(rest);
+        out
     }
 
     pub fn is_luckperms_channel(&self, channel: &str) -> bool {

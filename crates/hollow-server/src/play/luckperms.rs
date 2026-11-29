@@ -127,6 +127,7 @@ pub fn verify_plugin_payload(
         ] => (uuid, prefix, suffix, group, weight, ts, mac),
         _ => return Err(VerifyError::Malformed),
     };
+    verify_signed_tail(s, mac_hex, &lp.secret)?;
     if prefix.len() > MAX_PREFIX || suffix.len() > MAX_SUFFIX || group.len() > MAX_GROUP {
         return Err(VerifyError::FieldTooLong);
     }
@@ -139,7 +140,6 @@ pub fn verify_plugin_payload(
     }
     let ts: i64 = ts_raw.parse().map_err(|_| VerifyError::Malformed)?;
     check_freshness(ts, now_ms, last_ts, lp.max_age_ms)?;
-    verify_signed_tail(s, mac_hex, &lp.secret)?;
     Ok((
         LuckMeta {
             prefix: prefix.to_string(),
@@ -167,6 +167,7 @@ pub fn verify_placeholders_payload(
     }
     let s = std::str::from_utf8(data).map_err(|_| VerifyError::Malformed)?;
     let (fields, mac_hex) = s.rsplit_once('\0').ok_or(VerifyError::Malformed)?;
+    verify_signed_tail(s, mac_hex, &lp.secret)?;
     let mut fields = fields.split('\0');
     if fields.next() != Some("v1") {
         return Err(VerifyError::Malformed);
@@ -186,7 +187,6 @@ pub fn verify_placeholders_payload(
     }
     let ts: i64 = ts_raw.parse().map_err(|_| VerifyError::Malformed)?;
     check_freshness(ts, now_ms, last_ts, lp.max_age_ms)?;
-    verify_signed_tail(s, mac_hex, &lp.secret)?;
     let mut pairs = std::collections::HashMap::with_capacity(field_count / 2);
     while let Some(key) = fields.next() {
         let key = normalize_placeholder_key(key);
@@ -316,6 +316,7 @@ pub fn apply_placeholders(conn: &ClientConnection, update: PlaceholderUpdate) {
                 p.extras
                     .insert("luckperms_highest_group_weight".into(), weight_s.clone());
                 p.extras.insert("luckperms_weight".into(), weight_s);
+                tab_dirty = true;
                 continue;
             }
             match key.as_str() {
@@ -332,7 +333,8 @@ pub fn apply_placeholders(conn: &ClientConnection, update: PlaceholderUpdate) {
                     tab_dirty = true;
                 }
                 _ => {
-                    if p.extras.len() >= 32 && !p.extras.contains_key(&key) {
+                    let custom_count = p.extras.keys().filter(|k| !is_weight_key(k)).count();
+                    if custom_count >= MAX_PLACEHOLDERS && !p.extras.contains_key(&key) {
                         continue;
                     }
                     p.extras.insert(key, value);
