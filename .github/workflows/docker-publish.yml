@@ -33,7 +33,7 @@ jobs:
 
       - name: Image metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           # metadata-action lowercases the image name, so mixed-case owners are fine.
           images: ghcr.io/${{ github.repository_owner }}/hollow
