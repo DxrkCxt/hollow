@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::net::IpAddr;
 
-use aes_gcm::{Nonce, aead::AeadInPlace};
+use aes_gcm::{Nonce, aead::AeadInOut};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
