@@ -7,7 +7,10 @@ use sysinfo::{ProcessesToUpdate, System, get_current_pid};
 use crate::server::log;
 
 pub fn execute() {
-    let mut sys = System::new();
+    let Ok(mut sys) = System::new() else {
+        log::warning("Unable to query system memory information");
+        return;
+    };
     sys.refresh_memory();
     let total = sys.total_memory();
     let used = sys.used_memory();
