@@ -323,6 +323,26 @@ pub fn deserialize(input: &str) -> Component {
         let ch = chars[i];
         if ch == AMPERSAND_CHAR && i + 1 < chars.len() {
             let code = chars[i + 1];
+            // Spigot/BungeeCord hex color: &x&R&R&G&G&B&B
+            if code.eq_ignore_ascii_case(&'x') && i + 13 < chars.len() {
+                let mut hex = String::with_capacity(6);
+                let mut ok = true;
+                for k in 0..6 {
+                    if chars[i + 2 + k * 2] == AMPERSAND_CHAR {
+                        hex.push(chars[i + 3 + k * 2]);
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok && let Some(color) = Color::from_hex(&hex) {
+                    flush(&mut runs, &mut current, &style);
+                    style = Style::default();
+                    style.color = Some(color);
+                    i += 14;
+                    continue;
+                }
+            }
             // Hex color: &#rrggbb
             if code == '#' && i + 7 < chars.len() {
                 let hex: String = chars[i + 2..i + 8].iter().collect();

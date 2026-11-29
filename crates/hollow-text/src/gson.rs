@@ -266,9 +266,9 @@ fn write_click(click: &ClickEvent, profile: Profile, map: &mut Map<String, Value
         if action.is_text_payload() {
             let field = match action {
                 ClickAction::OpenUrl => "url",
+                ClickAction::OpenFile => "path",
                 ClickAction::RunCommand | ClickAction::SuggestCommand => "command",
                 ClickAction::CopyToClipboard => "value",
-                // open_file has no dedicated field in adventure's switch; "value" is a safe fallback
                 _ => "value",
             };
             obj.insert(
@@ -284,7 +284,7 @@ fn write_click(click: &ClickEvent, profile: Profile, map: &mut Map<String, Value
         }
         map.insert("click_event".into(), Value::Object(obj));
     }
-    if profile.click_camel && action.is_text_payload() {
+    if profile.click_camel {
         let mut obj = Map::new();
         obj.insert("action".into(), Value::String(action.name().into()));
         obj.insert(
@@ -334,6 +334,14 @@ fn write_hover(hover: &HoverEvent, profile: Profile, map: &mut Map<String, Value
         match hover {
             HoverEvent::ShowText(c) => {
                 obj.insert("value".into(), to_value(c, profile));
+            }
+            HoverEvent::ShowEntity { id_type, id, name } => {
+                // 1.21.5+ renamed show_entity fields from type/id to id/uuid.
+                obj.insert("id".into(), Value::String(id_type.clone()));
+                obj.insert("uuid".into(), Value::String(id.clone()));
+                if let Some(n) = name {
+                    obj.insert("name".into(), to_value(n, profile));
+                }
             }
             other => {
                 if let Value::Object(fields) = hover_contents(other, profile) {

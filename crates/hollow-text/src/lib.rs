@@ -43,12 +43,13 @@ pub fn parse(text: &str) -> Component {
         return Component::empty();
     }
 
-    // Old json-like deserialization.
-    if hollow_protocol::json::is_valid_json(text) {
-        let replaced = text.replace('&', "\u{00A7}");
-        if let Some(c) = gson::deserialize(&replaced) {
-            return c;
-        }
+    // Only JSON objects are text components (avoid stripping quotes/brackets from
+    // plain strings like "[1, 2]", "true", or "123", and do not corrupt `&` inside URLs).
+    if text.trim_start().starts_with('{')
+        && hollow_protocol::json::is_valid_json(text)
+        && let Some(c) = gson::deserialize(text)
+    {
+        return c;
     }
 
     let mut t = text.to_string();
@@ -60,12 +61,127 @@ pub fn parse(text: &str) -> Component {
         return minimessage::deserialize(&t);
     }
 
-    // Mixed legacy + MiniMessage: legacy -> component -> MiniMessage string -> re-parse.
-    let legacy_comp = legacy::deserialize(&t);
-    let mm = minimessage::serialize(&legacy_comp)
-        .replace("\\<", "<")
-        .replace("\\>", ">");
-    minimessage::deserialize(&mm)
+    // Mixed legacy + MiniMessage: convert legacy `&` codes only outside `<...>` tags
+    // so URLs (`<click:open_url:'...?a=1&b=2'>`) and escaped `\<`/`\>` remain intact.
+    let converted = convert_legacy_outside_tags(&t);
+    minimessage::deserialize(&converted)
+}
+
+/// Replace legacy `&` formatting codes outside MiniMessage `<...>` tags with MiniMessage tags.
+fn convert_legacy_outside_tags(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len() + 16);
+    let mut i = 0;
+    let mut in_tag = false;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+
+    while i < chars.len() {
+        let ch = chars[i];
+        if escaped {
+            out.push(ch);
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        if ch == '\\' && !in_tag {
+            out.push(ch);
+            escaped = true;
+            i += 1;
+            continue;
+        }
+        if !in_tag && ch == '<' {
+            in_tag = true;
+            quote = None;
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if in_tag {
+            if let Some(q) = quote {
+                if ch == q {
+                    quote = None;
+                }
+            } else if ch == '\'' || ch == '"' {
+                quote = Some(ch);
+            } else if ch == '>' {
+                in_tag = false;
+            }
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if ch == '&' && i + 1 < chars.len() {
+            let next = chars[i + 1];
+            // Spigot &x&R&R&G&G&B&B
+            if next.eq_ignore_ascii_case(&'x') && i + 13 < chars.len() {
+                let mut hex = String::with_capacity(6);
+                let mut ok = true;
+                for k in 0..6 {
+                    if chars[i + 2 + k * 2] == '&' && chars[i + 3 + k * 2].is_ascii_hexdigit() {
+                        hex.push(chars[i + 3 + k * 2]);
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    out.push_str("<reset><#");
+                    out.push_str(&hex);
+                    out.push('>');
+                    i += 14;
+                    continue;
+                }
+            }
+            // &#rrggbb
+            if next == '#' && i + 7 < chars.len() {
+                let hex: String = chars[i + 2..i + 8].iter().collect();
+                if hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                    out.push_str("<reset><#");
+                    out.push_str(&hex);
+                    out.push('>');
+                    i += 8;
+                    continue;
+                }
+            }
+            if let Some(tag) = legacy_code_to_mm(next) {
+                out.push_str(tag);
+                i += 2;
+                continue;
+            }
+        }
+        out.push(ch);
+        i += 1;
+    }
+    out
+}
+
+fn legacy_code_to_mm(code: char) -> Option<&'static str> {
+    match code.to_ascii_lowercase() {
+        '0' => Some("<reset><black>"),
+        '1' => Some("<reset><dark_blue>"),
+        '2' => Some("<reset><dark_green>"),
+        '3' => Some("<reset><dark_aqua>"),
+        '4' => Some("<reset><dark_red>"),
+        '5' => Some("<reset><dark_purple>"),
+        '6' => Some("<reset><gold>"),
+        '7' => Some("<reset><gray>"),
+        '8' => Some("<reset><dark_gray>"),
+        '9' => Some("<reset><blue>"),
+        'a' => Some("<reset><green>"),
+        'b' => Some("<reset><aqua>"),
+        'c' => Some("<reset><red>"),
+        'd' => Some("<reset><light_purple>"),
+        'e' => Some("<reset><yellow>"),
+        'f' => Some("<reset><white>"),
+        'k' => Some("<obfuscated>"),
+        'l' => Some("<bold>"),
+        'm' => Some("<strikethrough>"),
+        'n' => Some("<underlined>"),
+        'o' => Some("<italic>"),
+        'r' => Some("<reset>"),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -100,5 +216,21 @@ mod tests {
         assert!(legacy.starts_with('\u{00A7}'), "legacy={legacy:?}");
         // plain text round-trips to the literal content
         assert_eq!(plain::serialize(&c), "Hollow");
+    }
+
+    #[test]
+    fn regression_empty_gradient_urls_and_deep_br() {
+        // Empty gradient/pride must not underflow/panic.
+        assert_eq!(plain::serialize(&parse("<gradient></gradient>")), "");
+        assert_eq!(plain::serialize(&parse("<pride>")), "");
+        // Self-closing <br> must not nest unboundedly.
+        let brs = "<br>".repeat(200);
+        assert_eq!(plain::serialize(&parse(&brs)).len(), 200);
+        // URL query `&b=` inside click tag must stay intact.
+        let url_comp = parse("<click:open_url:'https://example.com?a=1&b=2'>Go</click>");
+        let json = gson::serialize(&url_comp, gson::MODERN);
+        assert!(json.contains("https://example.com?a=1&b=2"), "json={json}");
+        // Plain JSON arrays/numbers must not lose brackets.
+        assert_eq!(plain::serialize(&parse("[1, 2]")), "[1, 2]");
     }
 }

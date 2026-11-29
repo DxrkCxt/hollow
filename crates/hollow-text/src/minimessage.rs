@@ -214,6 +214,40 @@ fn push_node(stack: &mut [Frame], root: &mut Vec<Node>, node: Node) {
     }
 }
 
+const MAX_DEPTH: usize = 64;
+
+fn is_self_closing_tag(name: &str) -> bool {
+    matches!(
+        name,
+        "br" | "newline"
+            | "key"
+            | "lang"
+            | "translatable"
+            | "tr"
+            | "score"
+            | "selector"
+            | "nbt"
+            | "data"
+            | "sprite"
+            | "img"
+    )
+}
+
+fn canonical_tag_name(name: &str) -> &str {
+    let base = name.strip_prefix('!').unwrap_or(name);
+    match base {
+        "b" | "bold" => "bold",
+        "i" | "em" | "italic" => "italic",
+        "u" | "underlined" => "underlined",
+        "st" | "strikethrough" => "strikethrough",
+        "obf" | "obfuscated" => "obfuscated",
+        "c" | "colour" | "color" => "color",
+        "tr" | "lang" | "translatable" => "translatable",
+        "br" | "newline" => "newline",
+        _ => base,
+    }
+}
+
 fn build_tree(tokens: Vec<Token>) -> Vec<Node> {
     let mut stack: Vec<Frame> = Vec::new();
     let mut root: Vec<Node> = Vec::new();
@@ -234,6 +268,22 @@ fn build_tree(tokens: Vec<Token>) -> Vec<Node> {
                     }
                     continue;
                 }
+                if is_self_closing_tag(&name) {
+                    push_node(
+                        &mut stack,
+                        &mut root,
+                        Node::Tag {
+                            name,
+                            args,
+                            children: Vec::new(),
+                        },
+                    );
+                    continue;
+                }
+                if stack.len() >= MAX_DEPTH {
+                    push_node(&mut stack, &mut root, Node::Text(format!("<{name}>")));
+                    continue;
+                }
                 stack.push(Frame {
                     name,
                     args,
@@ -241,7 +291,11 @@ fn build_tree(tokens: Vec<Token>) -> Vec<Node> {
                 });
             }
             Token::Close { name } => {
-                if let Some(pos) = stack.iter().rposition(|f| f.name == name) {
+                let target = canonical_tag_name(&name);
+                if let Some(pos) = stack
+                    .iter()
+                    .rposition(|f| f.name == name || canonical_tag_name(&f.name) == target)
+                {
                     while stack.len() > pos {
                         let frame = stack.pop().unwrap();
                         let node = Node::Tag {
@@ -311,7 +365,7 @@ fn styling(style: Style) -> TagKind {
     TagKind::Inserting(comp)
 }
 
-fn resolve_tag(name: &str, args: &[String]) -> Option<TagKind> {
+fn resolve_tag(name: &str, args: &[String], depth: usize) -> Option<TagKind> {
     // Decoration negation: <!bold>
     if let Some(base) = name.strip_prefix('!')
         && let Some(deco) = decoration_for(base)
@@ -375,7 +429,7 @@ fn resolve_tag(name: &str, args: &[String]) -> Option<TagKind> {
             style.click = Some(ClickEvent { action, value });
             Some(styling(style))
         }
-        "hover" => resolve_hover(args).map(|h| {
+        "hover" => resolve_hover(args, depth).map(|h| {
             let mut style = Style::default();
             style.hover = Some(h);
             styling(style)
@@ -429,10 +483,13 @@ fn resolve_tag(name: &str, args: &[String]) -> Option<TagKind> {
             }))
         }
         "nbt" | "data" => {
-            // <nbt:block|entity|storage:path:interpret?>
+            // <nbt:block|entity|storage:id:path:interpret?>
             let source = args.first()?.to_ascii_lowercase();
-            let path = args.get(1).cloned().unwrap_or_default();
-            let id = args.get(2).cloned().unwrap_or_default();
+            let id = args.get(1).cloned().unwrap_or_default();
+            let path = args.get(2).cloned().unwrap_or_default();
+            let interpret = args.get(3).is_some_and(|s| {
+                s.eq_ignore_ascii_case("interpret") || s.eq_ignore_ascii_case("true")
+            });
             let kind = match source.as_str() {
                 "block" => NbtSource::Block(id),
                 "entity" => NbtSource::Entity(id),
@@ -442,7 +499,7 @@ fn resolve_tag(name: &str, args: &[String]) -> Option<TagKind> {
                 content: Content::Nbt {
                     kind,
                     path,
-                    interpret: false,
+                    interpret,
                     separator: None,
                 },
                 style: Style::default(),
@@ -502,12 +559,17 @@ fn resolve_tag(name: &str, args: &[String]) -> Option<TagKind> {
     }
 }
 
-fn resolve_hover(args: &[String]) -> Option<HoverEvent> {
+fn resolve_hover(args: &[String], depth: usize) -> Option<HoverEvent> {
     let action = args.first()?.to_ascii_lowercase();
     match action.as_str() {
         "show_text" => {
             let text = args.get(1).cloned().unwrap_or_default();
-            Some(HoverEvent::ShowText(Box::new(deserialize(&text))))
+            let comp = if depth >= MAX_DEPTH {
+                Component::text(text)
+            } else {
+                deserialize_depth(&text, depth + 1)
+            };
+            Some(HoverEvent::ShowText(Box::new(comp)))
         }
         "show_item" => Some(HoverEvent::ShowItem {
             id: args.get(1).cloned().unwrap_or_default(),
@@ -516,7 +578,13 @@ fn resolve_hover(args: &[String]) -> Option<HoverEvent> {
         "show_entity" => Some(HoverEvent::ShowEntity {
             id_type: args.get(1).cloned().unwrap_or_default(),
             id: args.get(2).cloned().unwrap_or_default(),
-            name: args.get(3).map(|s| Box::new(deserialize(s))),
+            name: args.get(3).map(|s| {
+                Box::new(if depth >= MAX_DEPTH {
+                    Component::text(s.clone())
+                } else {
+                    deserialize_depth(s, depth + 1)
+                })
+            }),
         }),
         _ => None,
     }
@@ -695,28 +763,28 @@ fn transition_color(args: &[String]) -> Color {
 /// Parse a `<shadow:...>` ARGB value, ported from ShadowColorTag.
 fn shadow_argb(args: &[String]) -> Option<i32> {
     let arg0 = args.first()?.to_ascii_lowercase();
-    if let Some(hex) = arg0.strip_prefix('#') {
-        if hex.len() == 8 {
-            let rgba = u32::from_str_radix(hex, 16).ok()?;
-            let rgb = (rgba >> 8) & 0x00FF_FFFF;
-            let alpha = rgba & 0xFF;
-            return Some(((alpha << 24) | rgb) as i32);
-        }
-        return None;
+    if let Some(hex) = arg0.strip_prefix('#')
+        && hex.len() == 8
+    {
+        let rgba = u32::from_str_radix(hex, 16).ok()?;
+        let rgb = (rgba >> 8) & 0x00FF_FFFF;
+        let alpha = rgba & 0xFF;
+        return Some(((alpha << 24) | rgb) as i32);
     }
     let color = resolve_color_token(&arg0)?;
     let alpha = args
         .get(1)
         .and_then(|a| a.parse::<f32>().ok())
-        .unwrap_or(0.25);
-    let a = ((alpha * 255.0) as u32) & 0xFF;
+        .unwrap_or(0.25)
+        .clamp(0.0, 1.0);
+    let a = ((alpha * 255.0).round() as u32) & 0xFF;
     Some(((a << 24) | (color.value() & 0x00FF_FFFF)) as i32)
 }
 
 impl ColorChanger for GradientChanger {
     fn init(&mut self, size: usize) {
         self.size = size;
-        self.multiplier = if size == 1 {
+        self.multiplier = if size <= 1 {
             0.0
         } else {
             (self.colors.len() - 1) as f64 / (size - 1) as f64
@@ -794,6 +862,10 @@ impl ColorChanger for RainbowChanger {
     }
 
     fn color(&self) -> Color {
+        if self.size == 0 {
+            let hue = self.divided_phase.rem_euclid(1.0) as f32;
+            return hsv_to_color(hue, 1.0, 1.0);
+        }
         let index = self.color_index as f32;
         let hue = (((index / self.size as f32) as f64 + self.divided_phase) % 1.0) as f32;
         hsv_to_color(hue, 1.0, 1.0)
@@ -936,7 +1008,7 @@ fn subtree_size(comp: &Component) -> usize {
 // Tree -> Component
 // ---------------------------------------------------------------------------
 
-fn tree_to_component(node: &Node) -> Component {
+fn tree_to_component(node: &Node, depth: usize) -> Component {
     match node {
         Node::Text(s) => Component::text(s.clone()),
         Node::Tag {
@@ -944,19 +1016,19 @@ fn tree_to_component(node: &Node) -> Component {
             args,
             children,
         } => {
-            let resolved = resolve_tag(name, args);
+            let resolved = resolve_tag(name, args, depth);
             match resolved {
                 Some(TagKind::Inserting(value)) => {
                     let mut comp = value;
                     for child in children {
-                        comp.children.push(tree_to_component(child));
+                        comp.children.push(tree_to_component(child, depth + 1));
                     }
                     comp
                 }
                 Some(TagKind::Modifying(changer)) => {
                     let mut comp = Component::text("");
                     for child in children {
-                        comp.children.push(tree_to_component(child));
+                        comp.children.push(tree_to_component(child, depth + 1));
                     }
                     let size = subtree_size(&comp);
                     let mut applier = ColorApplier {
@@ -970,7 +1042,7 @@ fn tree_to_component(node: &Node) -> Component {
                     // Should not happen (only known tags reach here); emit children.
                     let mut comp = Component::text("");
                     for child in children {
-                        comp.children.push(tree_to_component(child));
+                        comp.children.push(tree_to_component(child, depth + 1));
                     }
                     comp
                 }
@@ -981,10 +1053,14 @@ fn tree_to_component(node: &Node) -> Component {
 
 /// Deserialize a MiniMessage string into a (compacted) component.
 pub fn deserialize(input: &str) -> Component {
+    deserialize_depth(input, 0)
+}
+
+fn deserialize_depth(input: &str, depth: usize) -> Component {
     let nodes = build_tree(tokenize(input));
     let mut root = Component::empty();
     for node in &nodes {
-        root.children.push(tree_to_component(node));
+        root.children.push(tree_to_component(node, depth));
     }
     root.compact()
 }
